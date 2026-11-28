@@ -1,7 +1,13 @@
 import os
 import pytest
 
-pytestmark = pytest.mark.integration
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        os.environ.get("RUN_OLLAMA_INTEGRATION", "").lower() not in {"1", "true", "yes"},
+        reason="Ollama integration tests disabled (set RUN_OLLAMA_INTEGRATION=1)",
+    ),
+]
 
 
 def test_ollama_integration_streaming():
@@ -12,6 +18,8 @@ def test_ollama_integration_streaming():
 
     if not server_is_up(host, port):
         pytest.skip("Ollama server not reachable on host/port")
+    if not os.environ.get("OLLAMA_MODEL"):
+        pytest.fail("set OLLAMA_MODEL to an installed chat model")
 
     from modelito.ollama import OllamaProvider
 

@@ -12,7 +12,8 @@ import importlib
 from typing import Any, Dict, Iterable, List, Optional
 from types import ModuleType
 
-from .exceptions import ModelitoProviderError
+from ._sse import validate_raw_completion
+from .exceptions import LLMProviderError, ModelitoBadResponseError, ModelitoProviderError
 from .messages import Response, flatten_message_inputs
 
 
@@ -152,8 +153,25 @@ class OpenAIProvider:
 
     def list_models(self) -> List[str]:
         try:
-            if self._openai is not None:
-                client = self._client or self._openai
+            client = self._client or self._openai
+            if client is not None:
+                # Modern SDK (>=1.0): client.models.list()
+                models_api = getattr(client, "models", None)
+                if models_api is not None and hasattr(models_api, "list"):
+                    try:
+                        res = models_api.list()
+                        data = getattr(res, "data", None)
+                        if data is None and isinstance(res, dict):
+                            data = res.get("data")
+                        if data is None:
+                            data = res
+                        return [
+                            m.get("id", str(m)) if isinstance(m, dict)
+                            else getattr(m, "id", str(m))
+                            for m in (data or [])
+                        ]
+                    except Exception:
+                        pass
                 if hasattr(client, "Model") and hasattr(client.Model, "list"):
                     try:
                         res = client.Model.list()
@@ -182,10 +200,16 @@ class OpenAIProvider:
     ) -> str:
         msgs = flatten_message_inputs(messages)
 
-        # Try SDK-backed chat completion (modern and legacy APIs).
-        if self._openai is not None:
+        # Try SDK-backed chat completion (modern and legacy APIs). An injected
+        # client is used even when the ``openai`` package is not importable.
+        # Only one API shape is called: an empty reply from the modern client
+        # must not trigger a second request through the legacy module API.
+        if self._client is not None or self._openai is not None:
             try:
                 client = self._client
+                oi = self._openai
+                res: Any = None
+                called = False
                 if (
                     client
                     and hasattr(client, "chat")
@@ -195,12 +219,8 @@ class OpenAIProvider:
                     res = client.chat.completions.create(
                         model=self.model, messages=msgs, **(settings or {})
                     )
-                    text = _extract_text_from_response(res)
-                    if text:
-                        return text
-
-                oi = self._openai
-                if (
+                    called = True
+                elif (
                     oi is not None
                     and hasattr(oi, "ChatCompletion")
                     and hasattr(oi.ChatCompletion, "create")
@@ -208,11 +228,24 @@ class OpenAIProvider:
                     res = oi.ChatCompletion.create(
                         model=self.model, messages=msgs, **(settings or {})
                     )
+                    called = True
+                if called:
                     text = _extract_text_from_response(res)
                     if text:
                         return text
-            except Exception:
-                pass
+                    if self.strict:
+                        raise ModelitoBadResponseError(
+                            "OpenAI response contained no assistant text"
+                        )
+            except LLMProviderError:
+                raise
+            except Exception as exc:
+                if self.strict:
+                    raise ModelitoProviderError(str(exc)) from exc
+
+        if self.strict:
+            # Strict mode never returns the prompt as if it were model output.
+            raise ModelitoProviderError("OpenAI provider unavailable")
 
         # Deterministic fallback — operate on the flattened `msgs` list
         try:
@@ -239,6 +272,8 @@ class OpenAIProvider:
                     if completions is not None and hasattr(completions, "create"):
                         res = completions.create(**request_payload)
                         plain = _to_plain_data(res)
+                        if self.strict:
+                            return validate_raw_completion(plain)
                         if isinstance(plain, dict):
                             return plain
                         return {"raw": plain}
@@ -251,9 +286,14 @@ class OpenAIProvider:
                 ):
                     res = oi.ChatCompletion.create(**request_payload)
                     plain = _to_plain_data(res)
+                    if self.strict:
+                        return validate_raw_completion(plain)
                     if isinstance(plain, dict):
                         return plain
                     return {"raw": plain}
+            except LLMProviderError:
+                if self.strict:
+                    raise
             except Exception as exc:
                 if self.strict:
                     raise ModelitoProviderError(str(exc)) from exc
@@ -283,23 +323,44 @@ class OpenAIProvider:
         request_payload["stream"] = True
 
         client = self._client or self._openai
+        yielded = False
+
+        def _plain_events(events: Iterable[Any]) -> Iterable[Dict[str, Any]]:
+            for event in events:
+                plain = _to_plain_data(event)
+                if isinstance(plain, dict):
+                    yield plain
+                elif self.strict:
+                    raise ModelitoBadResponseError(
+                        "raw_stream: SDK returned a non-object stream event"
+                    )
+
         if client is not None:
             try:
                 chat = getattr(client, "chat", None)
                 if chat is not None:
                     completions = getattr(chat, "completions", None)
                     if completions is not None:
-                        if hasattr(completions, "stream"):
-                            for event in completions.stream(**request_payload):
-                                plain = _to_plain_data(event)
-                                if isinstance(plain, dict):
-                                    yield plain
-                            return
+                        # ``create(stream=True)`` yields raw ChatCompletionChunk
+                        # objects. The SDK's ``stream()`` helper returns a
+                        # context manager of typed events instead and rejects a
+                        # ``stream`` argument, so it is only a last resort for
+                        # clients without ``create``.
                         if hasattr(completions, "create"):
-                            for event in completions.create(**request_payload):
-                                plain = _to_plain_data(event)
-                                if isinstance(plain, dict):
-                                    yield plain
+                            for plain in _plain_events(
+                                completions.create(**request_payload)
+                            ):
+                                yielded = True
+                                yield plain
+                            return
+                        if hasattr(completions, "stream"):
+                            stream_payload = dict(request_payload)
+                            stream_payload.pop("stream", None)
+                            for plain in _plain_events(
+                                completions.stream(**stream_payload)
+                            ):
+                                yielded = True
+                                yield plain
                             return
 
                 oi = self._openai
@@ -308,13 +369,15 @@ class OpenAIProvider:
                     and hasattr(oi, "ChatCompletion")
                     and hasattr(oi.ChatCompletion, "create")
                 ):
-                    for event in oi.ChatCompletion.create(**request_payload):
-                        plain = _to_plain_data(event)
-                        if isinstance(plain, dict):
-                            yield plain
+                    for plain in _plain_events(oi.ChatCompletion.create(**request_payload)):
+                        yielded = True
+                        yield plain
                     return
+            except LLMProviderError:
+                if self.strict or yielded:
+                    raise
             except Exception as exc:
-                if self.strict:
+                if self.strict or yielded:
                     raise ModelitoProviderError(str(exc)) from exc
 
         if self.strict:
@@ -469,21 +532,16 @@ class OpenAIProvider:
             return ""
 
         client = self._client or self._openai
+        yielded = False
         if client is not None:
             try:
-                # Preferred modern shape: client.chat.completions.stream(...)
                 chat = getattr(client, "chat", None)
                 if chat is not None:
                     comps = getattr(chat, "completions", None)
                     if comps is not None:
-                        if hasattr(comps, "stream"):
-                            for evt in comps.stream(
-                                model=self.model, messages=msgs, **(settings or {})
-                            ):
-                                txt = _extract_delta_text(evt)
-                                if txt:
-                                    yield txt
-                            return
+                        # Prefer create(stream=True): the official SDK's
+                        # ``stream()`` helper is a context manager of typed
+                        # events, not an iterator of chunks.
                         if hasattr(comps, "create"):
                             try:
                                 for evt in comps.create(
@@ -494,11 +552,22 @@ class OpenAIProvider:
                                 ):
                                     txt = _extract_delta_text(evt)
                                     if txt:
+                                        yielded = True
                                         yield txt
                                 return
                             except TypeError:
                                 # create() may not accept stream param
-                                pass
+                                if yielded:
+                                    raise
+                        if hasattr(comps, "stream"):
+                            for evt in comps.stream(
+                                model=self.model, messages=msgs, **(settings or {})
+                            ):
+                                txt = _extract_delta_text(evt)
+                                if txt:
+                                    yielded = True
+                                    yield txt
+                            return
 
                 # legacy module-level ChatCompletion.create(..., stream=True)
                 oi = self._openai
@@ -516,10 +585,12 @@ class OpenAIProvider:
                         ):
                             txt = _extract_delta_text(evt)
                             if txt:
+                                yielded = True
                                 yield txt
                         return
                     except Exception:
-                        pass
+                        if yielded:
+                            raise
 
                 # Newer "responses" streaming API
                 if hasattr(client, "responses") and hasattr(client.responses, "stream"):
@@ -529,12 +600,17 @@ class OpenAIProvider:
                         ):
                             txt = _extract_delta_text(evt)
                             if txt:
+                                yielded = True
                                 yield txt
                         return
                     except Exception:
-                        pass
-            except Exception:
-                pass
+                        if yielded:
+                            raise
+            except Exception as exc:
+                if self.strict or yielded:
+                    # Never append a second, fallback answer after real
+                    # streamed text, and never hide errors in strict mode.
+                    raise ModelitoProviderError(str(exc)) from exc
 
         # Fallback: deterministic chunked output
         text = self.summarize(messages, settings=settings)

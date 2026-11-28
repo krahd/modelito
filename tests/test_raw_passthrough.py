@@ -2,7 +2,7 @@ import json
 import pytest
 
 from modelito import OMLXProvider as ExportedOMLXProvider, RawChatProvider
-from modelito.exceptions import ModelitoProviderError
+from modelito.exceptions import ModelitoBadResponseError, ModelitoProviderError
 from modelito.openai import OpenAIProvider
 from modelito.openai_compat import OpenAICompatibleHTTPProvider
 from modelito.omlx import OMLXProvider
@@ -195,7 +195,10 @@ def test_openai_provider_accepts_dict_messages_and_raw_tool_calls():
                     }
 
     provider = OpenAIProvider(client=FakeClient(), model="gpt-test", strict=True)
-    assert "hello" in provider.summarize([{"role": "user", "content": "hello"}])
+    # Dict messages are accepted; a tool-call-only reply has no assistant text,
+    # and strict mode must not substitute the prompt as if it were model output.
+    with pytest.raises(ModelitoBadResponseError):
+        provider.summarize([{"role": "user", "content": "hello"}])
 
     raw = provider.raw_complete(
         {

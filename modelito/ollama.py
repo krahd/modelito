@@ -23,6 +23,7 @@ from .exceptions import (
     ModelitoProviderError,
     ModelitoTimeoutError,
 )
+from ._sse import iter_raw_stream_events, validate_raw_completion
 from .messages import flatten_message_inputs
 from .provider import MessageInput
 from .plumbing import TransportPolicy
@@ -203,6 +204,10 @@ class OllamaProvider:
         if isinstance(cause, URLError):
             if "timed out" in str(cause.reason).lower():
                 raise ModelitoTimeoutError(str(exc)) from exc
+            raise ModelitoConnectionError(str(exc)) from exc
+        if isinstance(cause, ConnectionError):
+            # Reset/aborted/refused sockets, including mid-stream resets that
+            # urllib does not wrap in URLError.
             raise ModelitoConnectionError(str(exc)) from exc
         if isinstance(cause, (ValueError, UnicodeError)):
             raise ModelitoBadResponseError(str(exc)) from exc
@@ -479,6 +484,7 @@ class OllamaProvider:
             method="POST",
         )
         request_timeout = self._request_timeout(settings)
+        yielded = False
         try:
             with urlopen(req, timeout=request_timeout) as resp:
                 # iterate lines as they arrive
@@ -510,6 +516,7 @@ class OllamaProvider:
                             raise ModelitoBadResponseError(
                                 "Invalid Ollama stream JSON"
                             ) from exc
+                        yielded = True
                         yield s2
                         continue
                     # Extract plausible text fields based on endpoint
@@ -524,6 +531,16 @@ class OllamaProvider:
                                 if isinstance(message, dict)
                                 else obj.get("response")
                             )
+                            # Reasoning and tool-call chunks may carry no
+                            # answer text. Current Ollama sends content "",
+                            # but an omitted field is not malformed when the
+                            # chunk carries another documented channel.
+                            if content is None:
+                                carrier = (
+                                    message if isinstance(message, dict) else obj
+                                )
+                                if "thinking" in carrier or "tool_calls" in carrier:
+                                    content = ""
                             if "message" in obj and (
                                 not isinstance(message, dict)
                                 or (
@@ -541,6 +558,7 @@ class OllamaProvider:
                                     "Malformed Ollama stream text"
                                 )
                             if isinstance(content, str) and content:
+                                yielded = True
                                 yield content
                             if obj.get("done") is True:
                                 return
@@ -557,27 +575,33 @@ class OllamaProvider:
                         ):
                             content = obj["message"].get("content")
                             if content:
+                                yielded = True
                                 yield str(content)
                                 continue
                         # common shapes for /api/generate and other endpoints
                         if "token" in obj and isinstance(obj.get("token"), str):
+                            yielded = True
                             yield str(obj.get("token") or "")
                             continue
                         if "text" in obj and isinstance(obj.get("text"), str):
+                            yielded = True
                             yield str(obj.get("text") or "")
                             continue
                         if "output" in obj:
                             out = obj.get("output")
                             if isinstance(out, str):
+                                yielded = True
                                 yield out
                                 continue
                             if isinstance(out, list) and out:
                                 first = out[0]
                                 if isinstance(first, dict):
+                                    yielded = True
                                     yield str(
                                         first.get("content") or first.get("text") or ""
                                     )
                                     continue
+                                yielded = True
                                 yield str(first)
                                 continue
                         choices = obj.get("choices")
@@ -586,9 +610,11 @@ class OllamaProvider:
                             if isinstance(first, dict):
                                 delta = first.get("delta") or first.get("message") or {}
                                 if isinstance(delta, dict) and "content" in delta:
+                                    yielded = True
                                     yield str(delta.get("content") or "")
                                     continue
                                 if "text" in first:
+                                    yielded = True
                                     yield str(first.get("text") or "")
                                     continue
                     if self.strict:
@@ -596,12 +622,14 @@ class OllamaProvider:
                             "Ollama stream event is not an object"
                         )
                     # Fallback: yield the raw string
+                    yielded = True
                     yield s2
                 if self.strict:
                     raise ModelitoBadResponseError("Ollama stream ended before done")
                 return
         except Exception as exc:
-            if self.strict:
+            if self.strict or yielded:
+                # Never append fallback text after real streamed output.
                 self._raise_request_error(exc)
             # fallback deterministic chunked output
             text = self.summarize(flattened, settings=settings)
@@ -667,10 +695,12 @@ class OllamaProvider:
             In non-strict mode, returns a deterministic fallback on errors.
 
         Raises:
-            ModelitoBadResponseError: In strict mode, if response parsing fails.
+            ModelitoBadResponseError: In strict mode, if the response is not a
+                completion object with a non-empty ``choices`` list.
             ModelitoConnectionError: In strict mode, if the endpoint is unreachable.
             ModelitoTimeoutError: In strict mode, if the request times out.
-            ModelitoProviderError: In strict mode, for other provider errors.
+            ModelitoProviderError: In strict mode, for HTTP errors, ``error``
+                response bodies, and other provider errors.
         """
         # Shallow copy only: raw_complete only adds/overrides top-level transport
         # keys ("model").  Nested OpenAI-compatible structures such as messages,
@@ -685,50 +715,24 @@ class OllamaProvider:
 
         try:
             url = endpoint_url(self.host, self.port, "/v1/chat/completions")
-            data = json_post(url, request_payload, timeout=self.timeout)
-
-            if isinstance(data, dict):
-                if self.strict and "choices" not in data:
-                    raise ModelitoBadResponseError(
-                        "raw_complete: server returned valid JSON but no choices"
-                    )
-                return data
-
-            # Non-dict response in strict mode is an error.
+            # Strict completions are single-attempt, like strict summaries: a
+            # retried POST after a timeout can run the generation twice.
             if self.strict:
-                raise ModelitoBadResponseError(
-                    "raw_complete: server returned a non-dict JSON response"
+                data = json_post(
+                    url,
+                    request_payload,
+                    timeout=self.timeout,
+                    policy=TransportPolicy(timeout=self.timeout, max_attempts=1),
                 )
-        except ModelitoBadResponseError:
+            else:
+                data = json_post(url, request_payload, timeout=self.timeout)
             if self.strict:
-                raise
-        except ModelitoConnectionError:
-            if self.strict:
-                raise
-        except ModelitoTimeoutError:
-            if self.strict:
-                raise
-        except ModelitoProviderError:
-            if self.strict:
-                raise
+                return validate_raw_completion(data)
+            if isinstance(data, dict):
+                return data
         except Exception as exc:
-            # Classify unknown exceptions.
             if self.strict:
-                import socket
-                import urllib.error
-
-                if isinstance(exc, urllib.error.HTTPError):
-                    raise ModelitoProviderError(f"HTTP {exc.code}: {exc}") from exc
-                if isinstance(exc, urllib.error.URLError):
-                    reason = str(getattr(exc, "reason", exc)).lower()
-                    if "timed out" in reason or "timeout" in reason:
-                        raise ModelitoTimeoutError(str(exc)) from exc
-                    raise ModelitoConnectionError(str(exc)) from exc
-                if isinstance(exc, (TimeoutError, socket.timeout)):
-                    raise ModelitoTimeoutError(str(exc)) from exc
-                if isinstance(exc, _json.JSONDecodeError):
-                    raise ModelitoBadResponseError(str(exc)) from exc
-                raise ModelitoProviderError(str(exc)) from exc
+                self._raise_request_error(exc)
 
         # Non-strict fallback.
         return self._fallback_raw_response(request_payload)
@@ -744,10 +748,16 @@ class OllamaProvider:
             Does not yield the [DONE] marker.
 
         Raises:
-            ModelitoBadResponseError: In strict mode, if event parsing fails.
+            ModelitoBadResponseError: In strict mode, if event parsing fails or
+                the stream ends before the ``[DONE]`` marker.
             ModelitoConnectionError: In strict mode, if the endpoint is unreachable.
             ModelitoTimeoutError: In strict mode, if the request times out.
-            ModelitoProviderError: In strict mode, for other provider errors.
+            ModelitoProviderError: In strict mode, for HTTP errors and error
+                events delivered inside the stream.
+
+        Non-strict mode substitutes deterministic fallback events only when the
+        request fails before any event was yielded; a failure after real events
+        were yielded is always raised, never padded with fallback output.
         """
         # Shallow copy only: raw_stream only adds/overrides top-level transport
         # keys ("model", "stream").  Nested OpenAI-compatible structures such as
@@ -767,6 +777,7 @@ class OllamaProvider:
         # access to the response iterator to parse SSE data: frames incrementally.
         # json_post reads the full response body before returning, which is
         # incompatible with a streaming response.
+        yielded = False
         try:
             url = endpoint_url(self.host, self.port, "/v1/chat/completions")
             req = Request(
@@ -777,74 +788,15 @@ class OllamaProvider:
             )
 
             with urlopen(req, timeout=self.timeout) as resp:
-                while True:
-                    raw_line = resp.readline()
-                    if not raw_line:
-                        break
-
-                    line = raw_line.decode("utf-8", errors="ignore").strip()
-                    if not line:
-                        continue
-
-                    # Strip SSE "data: " prefix if present.
-                    if line.startswith("data:"):
-                        line = line[5:].lstrip()
-
-                    # Stop on [DONE] marker.
-                    if line == "[DONE]":
-                        break
-
-                    # Parse the event JSON.
-                    try:
-                        event = _json.loads(line)
-                    except _json.JSONDecodeError as exc:
-                        if self.strict:
-                            raise ModelitoBadResponseError(
-                                f"raw_stream: unable to parse stream event: {line!r}"
-                            ) from exc
-                        continue
-
-                    if not isinstance(event, dict):
-                        if self.strict:
-                            raise ModelitoBadResponseError(
-                                "raw_stream: expected JSON object event, "
-                                f"got {type(event).__name__}"
-                            )
-                        continue
-
-                    # Yield the parsed event dict.
+                for event in iter_raw_stream_events(
+                    resp.readline, strict=self.strict
+                ):
+                    yielded = True
                     yield event
-
             return
-
-        except ModelitoBadResponseError:
-            if self.strict:
-                raise
-        except ModelitoConnectionError:
-            if self.strict:
-                raise
-        except ModelitoTimeoutError:
-            if self.strict:
-                raise
-        except ModelitoProviderError:
-            if self.strict:
-                raise
         except Exception as exc:
-            # Classify unknown exceptions.
-            if self.strict:
-                import socket
-                import urllib.error
-
-                if isinstance(exc, urllib.error.HTTPError):
-                    raise ModelitoProviderError(f"HTTP {exc.code}: {exc}") from exc
-                if isinstance(exc, urllib.error.URLError):
-                    reason = str(getattr(exc, "reason", exc)).lower()
-                    if "timed out" in reason or "timeout" in reason:
-                        raise ModelitoTimeoutError(str(exc)) from exc
-                    raise ModelitoConnectionError(str(exc)) from exc
-                if isinstance(exc, (TimeoutError, socket.timeout)):
-                    raise ModelitoTimeoutError(str(exc)) from exc
-                raise ModelitoProviderError(str(exc)) from exc
+            if self.strict or yielded:
+                self._raise_request_error(exc)
 
         # Non-strict fallback: yield deterministic stream events.
         created = int(time.time())

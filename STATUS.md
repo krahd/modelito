@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-11-07 01:45
+Last updated: 2026-11-28 16:16
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-- Package metadata and public PyPI version: `1.4.8`.
+- Package metadata: `1.4.9`, including the stream and response contract repairs
+  described in Recent changes. Public PyPI version: `1.4.8`; publication of
+  `1.4.9` is pending.
 - Release tag `v1.4.8` points to `58b9a41af4a3be0301a6ca896688bf80602fd8b9`.
   Trusted PyPI publication and the GitHub release completed. A fresh uncached
   public-PyPI installation, package source equality and live checks are verified.
@@ -186,6 +188,21 @@ are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
 
+- Release preparation: Python 3.12 non-integration suite **547 passed, 1
+  skipped**; Ruff, mypy, legacy-message check, distribution build and twine
+  checks passed. Python 3.11 server and stream-contract tests **104 passed**.
+  Live integration and the hosted release workflow have not yet been rerun.
+
+- Stream/response contract audit (27 November 2026, America/Montevideo): fresh
+  Python 3.12 development installation; **548 passed, 3 skipped** with the
+  OpenAI SDK, FastAPI and httpx installed, and **541 passed, 4 skipped** without
+  the OpenAI SDK. Ruff and mypy (45 source files) passed. Live checks against
+  local Ollama 0.40.16: the gated integration test (`gemma4:e2b`), thinking
+  streams (`qwen3:30b`, `gemma4:e2b`), raw stream/complete, and error
+  classification. `modelito-serve` was exercised end to end through real
+  FastAPI against complete, truncated, error-event and unavailable upstreams.
+  No build, tag or publication. Record: `docs/audits/STREAM-CONTRACT-2026-11-27.md`.
+
 - Workshop pre-fork check (6 November 2026, America/Denver): fresh Python 3.12
   development installation; **486 passed, 1 skipped** with the default non-live
   suite. Ruff, mypy (44 source files) and `pip check` passed. The DNS-budget test
@@ -270,6 +287,18 @@ Historical release/audit evidence below is retained with its original scope.
   not a Windows Ollama daemon. Response model matching is not model authentication.
 
 ## Recent changes
+
+- Verified an external audit of 1.4.8 and repaired the confirmed defects plus
+  further ones found in the same classes. Strict raw streams require `[DONE]`;
+  in-stream provider errors raise; a shared SSE parser (`modelito/_sse.py`)
+  handles comments, fields, CRLF and multi-line data; strict raw completions
+  validate `choices`. No stream appends fallback output after real output.
+  `chat_json()` enforces objects. `OpenAIProvider` streams via
+  `create(stream=True)` with the official SDK and honours `strict=True` in
+  `summarize()`/`stream()`. `modelito-serve` POST routes work under real
+  FastAPI (previously 422) and signal mid-stream failure without `[DONE]`.
+  `content: None` no longer becomes `"None"`. The thinking-channel concern for
+  BatLLM's strict non-streaming path was not reproduced in code or live.
 
 - Repaired consumer-audit F1–F5 using existing public methods. A private standard-
   library HTTP transport enforces total deadlines and shuts down sockets on expiry;
@@ -364,10 +393,15 @@ Historical release/audit evidence below is retained with its original scope.
 
 ## Pending tasks
 
-- BatLLM's coordinated migration is integrated. Keep its workshop fork on the
-  published 1.4.8 pin unless deliberately testing a Modelito source change.
-  Native cross-platform/install-level application acceptance remains distinct
-  from these automated checks and is tracked in BatLLM's own `STATUS.md`.
+- Publish 1.4.9 and migrate BatLLM's dependency pins. Strict truncated streams
+  and in-stream errors now raise; strict `OpenAIProvider` no longer echoes
+  prompts. Native cross-platform/install-level application acceptance remains
+  distinct from automated checks and is tracked in BatLLM's own `STATUS.md`.
+- Optional, separate API work: expose Ollama's reasoning channel and response
+  metadata (for BatLLM research observability) without changing the text-only
+  `summarize()` contract.
+- Set the `OLLAMA_MODEL` repository variable for the self-hosted Ollama
+  integration workflow; the test now fails explicitly when it is missing.
 
 These repository-wide tasks remain open and are not superseded by the local
 runtime work:
@@ -392,21 +426,24 @@ winner table.
 
 ## Next steps
 
-Priority: maintain the verified 1.4.8 consumer contract and keep application-owned
+Priority: release 1.4.9, update its consumers and keep application-owned
 workshop/layout/download concerns in BatLLM.
 
-1. Monitor consumers upgrading to 1.4.8, especially explicit endpoint management,
+1. Publish the stream/response contract repairs; then capture raw
+   Ollama `thinking`/`content` for one failing BatLLM turn with the student's
+   model and prompt.
+2. Monitor consumers upgrading to 1.4.9, especially explicit endpoint management,
    ownership-based shutdown and remote-library discovery.
-2. Monitor reports from consumers upgrading from releases before 1.4.6, particularly applications
+3. Monitor reports from consumers upgrading from releases before 1.4.6, particularly applications
    that relied on silent Ollama fallbacks; document explicit `strict=False`
    only for intentional legacy/offline use.
-3. Run the conversational benchmark on the target Apple-Silicon machine with
+4. Run the conversational benchmark on the target Apple-Silicon machine with
    equivalent models/configurations and record results separately from runtime
    marketing benchmarks.
-4. Keep reviewing provider additions against the portable-common-surface rule.
-5. Continue monitoring Ollama raw passthrough behaviour and keep docs/tests
+5. Keep reviewing provider additions against the portable-common-surface rule.
+6. Continue monitoring Ollama raw passthrough behaviour and keep docs/tests
    aligned with OpenAI-compatible payload expectations.
-6. Address Claude raw passthrough and Gemini/Grok chat surfaces in dedicated,
+7. Address Claude raw passthrough and Gemini/Grok chat surfaces in dedicated,
    bounded follow-ups rather than expanding the local-runtime PR.
 
 ## Longer-term steps
@@ -450,4 +487,4 @@ workshop/layout/download concerns in BatLLM.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-11-07 01:45
+Last updated: 2026-11-28 16:16

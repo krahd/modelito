@@ -33,7 +33,7 @@ def test_raw_complete_sets_default_model_if_absent(monkeypatch):
     # Mock json_post to capture the request payload
     captured_payload = {}
 
-    def mock_json_post(url, payload, timeout):
+    def mock_json_post(url, payload, timeout, **kwargs):
         captured_payload.update(payload)
         return {
             "id": "test",
@@ -67,7 +67,7 @@ def test_raw_complete_does_not_overwrite_explicit_model(monkeypatch):
 
     captured_payload = {}
 
-    def mock_json_post(url, payload, timeout):
+    def mock_json_post(url, payload, timeout, **kwargs):
         captured_payload.update(payload)
         return {
             "id": "test",
@@ -102,7 +102,7 @@ def test_raw_complete_preserves_tool_payloads(monkeypatch):
 
     captured_payload = {}
 
-    def mock_json_post(url, payload, timeout):
+    def mock_json_post(url, payload, timeout, **kwargs):
         captured_payload.update(payload)
         return {
             "id": "test",
@@ -140,7 +140,7 @@ def test_raw_complete_uses_v1_endpoint(monkeypatch):
 
     monkeypatch.setattr("modelito.ollama.endpoint_url", mock_endpoint_url)
 
-    def mock_json_post(url, payload, timeout):
+    def mock_json_post(url, payload, timeout, **kwargs):
         return {
             "id": "test",
             "object": "chat.completion",
@@ -189,7 +189,7 @@ def test_raw_complete_returns_raw_dictionary(monkeypatch):
         },
     }
 
-    def mock_json_post(url, payload, timeout):
+    def mock_json_post(url, payload, timeout, **kwargs):
         return expected_response
 
     monkeypatch.setattr("modelito.ollama.json_post", mock_json_post)
@@ -214,8 +214,8 @@ def test_raw_complete_strict_error_on_malformed_response(monkeypatch):
         lambda h, p, e: "http://test/v1/chat/completions",
     )
 
-    def mock_json_post(url, payload, timeout):
-        return {"error": "something went wrong"}  # Missing 'choices'
+    def mock_json_post(url, payload, timeout, **kwargs):
+        return {"id": "x", "object": "chat.completion"}  # Missing 'choices'
 
     monkeypatch.setattr("modelito.ollama.json_post", mock_json_post)
 
@@ -223,6 +223,25 @@ def test_raw_complete_strict_error_on_malformed_response(monkeypatch):
 
     with pytest.raises(ModelitoBadResponseError):
         provider.raw_complete(payload)
+
+
+def test_raw_complete_strict_error_body_raises_provider_error(monkeypatch):
+    """An ``error`` response body is a provider failure, not a malformed reply."""
+    from modelito.exceptions import ModelitoBadResponseError, ModelitoProviderError
+
+    provider = OllamaProvider(model="llama3.2", strict=True)
+    monkeypatch.setattr(
+        "modelito.ollama.endpoint_url",
+        lambda h, p, e: "http://test/v1/chat/completions",
+    )
+    monkeypatch.setattr(
+        "modelito.ollama.json_post",
+        lambda url, payload, timeout, **kwargs: {"error": "something went wrong"},
+    )
+
+    with pytest.raises(ModelitoProviderError, match="something went wrong") as info:
+        provider.raw_complete({"messages": [{"role": "user", "content": "hello"}]})
+    assert not isinstance(info.value, ModelitoBadResponseError)
 
 
 def test_raw_complete_non_strict_fallback_on_error(monkeypatch):
@@ -234,7 +253,7 @@ def test_raw_complete_non_strict_fallback_on_error(monkeypatch):
         lambda h, p, e: "http://test/v1/chat/completions",
     )
 
-    def mock_json_post(url, payload, timeout):
+    def mock_json_post(url, payload, timeout, **kwargs):
         raise RuntimeError("Connection failed")
 
     monkeypatch.setattr("modelito.ollama.json_post", mock_json_post)
@@ -572,7 +591,7 @@ def test_raw_complete_preserves_response_format_and_generation_fields(monkeypatc
 
     captured = {}
 
-    def mock_json_post(url, payload, timeout):
+    def mock_json_post(url, payload, timeout, **kwargs):
         captured["payload"] = dict(payload)
         return {
             "id": "test",

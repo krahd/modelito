@@ -157,6 +157,28 @@ def _assert_openai_error(resp, status_code):
     assert err["type"] == err["code"]
 
 
+def test_serve_stream_route_reports_pre_stream_failure_as_json_error(monkeypatch):
+    class FailingRawProvider:
+        def raw_complete(self, payload):
+            raise AssertionError("not used")
+
+        def raw_stream(self, payload):
+            raise ModelitoConnectionError("upstream refused")
+            yield  # pragma: no cover
+
+    runtime = _build_runtime(raw_provider=FailingRawProvider())
+    _patch_server_deps(monkeypatch)
+    handler = create_app(runtime).routes[("POST", "/v1/chat/completions")]
+    response = asyncio.run(
+        handler(
+            _FakeRequest(
+                {"messages": [{"role": "user", "content": "hi"}], "stream": True}
+            )
+        )
+    )
+    _assert_openai_error(response, 503)
+
+
 def test_serve_parser_and_config_parsing():
     parser = build_parser()
     args = parser.parse_args(

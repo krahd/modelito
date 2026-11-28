@@ -237,6 +237,7 @@ class ClaudeProvider:
                 pass
             return ""
 
+        yielded = False
         client = self._client or self._anthropic
         if client is not None:
             try:
@@ -248,6 +249,7 @@ class ClaudeProvider:
                     ):
                         txt = _extract_delta_text(e)
                         if txt:
+                            yielded = True
                             yield txt
                     return
 
@@ -262,10 +264,13 @@ class ClaudeProvider:
                         ):
                             txt = _extract_delta_text(e)
                             if txt:
+                                yielded = True
                                 yield txt
                         return
                     except TypeError:
-                        pass
+                        if yielded:
+                            # Never retry or append fallback text after real output.
+                            raise
 
                 # Try alternate client shape
                 if hasattr(client, "create_completion"):
@@ -278,12 +283,17 @@ class ClaudeProvider:
                         ):
                             txt = _extract_delta_text(e)
                             if txt:
+                                yielded = True
                                 yield txt
                         return
                     except Exception:
-                        pass
+                        if yielded:
+                            # Never retry or append fallback text after real output.
+                            raise
             except Exception:
-                pass
+                if yielded:
+                    # Never retry or append fallback text after real output.
+                    raise
 
         # Fallback deterministic chunking
         text = self.summarize(messages, settings=settings)

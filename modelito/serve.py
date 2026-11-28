@@ -8,6 +8,7 @@ server entrypoint.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import logging
 import sys
@@ -468,14 +469,47 @@ def _sse_done() -> str:
     return "data: [DONE]\n\n"
 
 
+_NO_EVENT = object()
+
+
+def _prime_stream(events: Iterable[Dict[str, Any]]) -> Iterator[Dict[str, Any]]:
+    """Pull the first event eagerly so pre-stream failures surface as errors.
+
+    The returned iterator yields that first event followed by the rest. Errors
+    raised before the first event propagate to the caller, which can still
+    answer with a JSON error and a matching HTTP status instead of a 200
+    response that breaks immediately.
+    """
+    iterator = iter(events)
+    first = next(iterator, _NO_EVENT)
+
+    def _chain() -> Iterator[Dict[str, Any]]:
+        if first is not _NO_EVENT:
+            yield first  # type: ignore[misc]
+        yield from iterator
+
+    return _chain()
+
+
 def _stream_response_body(events: Iterable[Dict[str, Any]]) -> Iterator[str]:
-    for event in events:
-        yield _sse_frame(event)
+    """Serialise events as SSE, ending with ``[DONE]`` only on success.
+
+    A failure after streaming started is reported as an OpenAI-style error
+    event and the ``[DONE]`` marker is withheld, so clients can distinguish a
+    complete response from an interrupted one.
+    """
+    try:
+        for event in events:
+            yield _sse_frame(event)
+    except Exception as exc:
+        LOGGER.warning("upstream stream failed after it started: %s", exc)
+        yield _sse_frame(_error_payload(exc))
+        return
     yield _sse_done()
 
 
 def create_app(runtime: ServeRuntime):
-    FastAPI, _HTTPException, _Request, JSONResponse, StreamingResponse, _uvicorn = (
+    FastAPI, _HTTPException, Request, JSONResponse, StreamingResponse, _uvicorn = (
         _require_server_dependencies()
     )
     app = FastAPI(title="Modelito", version=__version__)
@@ -487,7 +521,22 @@ def create_app(runtime: ServeRuntime):
         except Exception as exc:
             return _json_error_response(exc, JSONResponse)
 
-    @app.post("/v1/chat/completions")
+    def _post(path: str):
+        """Register a POST route whose ``request`` parameter is the raw request.
+
+        This module uses postponed annotations and imports FastAPI lazily, so
+        a ``request: Request`` annotation would be an unresolvable string.
+        FastAPI would then treat an untyped ``request`` as a required query
+        parameter and answer every POST with 422. Bind the real class first.
+        """
+
+        def register(handler: Any) -> Any:
+            handler.__annotations__["request"] = Request
+            return app.post(path)(handler)
+
+        return register
+
+    @_post("/v1/chat/completions")
     async def chat_completions(request: Any) -> Any:
         try:
             payload = await _read_json_payload(request)
@@ -496,11 +545,12 @@ def create_app(runtime: ServeRuntime):
         if payload.get("stream"):
             try:
                 stream_result = _stream_completion_events(runtime, payload)
+                events = await asyncio.to_thread(_prime_stream, stream_result.events)
             except Exception as exc:
                 return _json_error_response(exc, JSONResponse)
             headers = dict(stream_result.headers)
             return StreamingResponse(
-                _stream_response_body(stream_result.events),
+                _stream_response_body(events),
                 media_type="text/event-stream",
                 headers=headers,
             )
@@ -510,7 +560,7 @@ def create_app(runtime: ServeRuntime):
             return _json_error_response(exc, JSONResponse)
         return JSONResponse(result.payload, headers=result.headers)
 
-    @app.post("/v1/embeddings")
+    @_post("/v1/embeddings")
     async def embeddings(request: Any) -> Any:
         try:
             payload = await _read_json_payload(request)

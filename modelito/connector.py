@@ -191,6 +191,9 @@ class OllamaConnector:
         )
         try:
             resp = self.provider.summarize(messages, settings=settings)
+        except LLMProviderError:
+            # Keep typed errors (timeout, connection, bad response) catchable.
+            raise
         except Exception as exc:
             raise LLMProviderError(f"Provider call failed: {exc}") from exc
         for m in new_messages or []:
@@ -218,6 +221,9 @@ class OllamaConnector:
         new_messages: Optional[Iterable[Message]] = None,
         settings: Optional[Dict[str, Any]] = None,
     ) -> Response:
+        # Materialise once: a generator would otherwise be consumed by
+        # build_prompt() and never reach the history update below.
+        new_messages = list(new_messages or [])
         msgs = self.build_prompt(
             conv_id,
             new_messages=new_messages,
@@ -235,6 +241,8 @@ class OllamaConnector:
                 raw = await loop.run_in_executor(
                     None, lambda: provider.summarize(msgs, settings=settings)
                 )
+        except LLMProviderError:
+            raise
         except Exception as exc:
             raise LLMProviderError(f"Provider call failed: {exc}") from exc
         # update history with original new_messages

@@ -26,6 +26,7 @@ from .exceptions import (
     ModelitoProviderError,
     ModelitoTimeoutError,
 )
+from ._sse import iter_raw_stream_events, validate_raw_completion
 from .messages import Response, flatten_message_inputs
 
 
@@ -166,6 +167,8 @@ class OpenAICompatibleHTTPProvider:
             return ModelitoConnectionError(str(exc))
         if isinstance(exc, (TimeoutError, socket.timeout)):
             return ModelitoTimeoutError(str(exc))
+        if isinstance(exc, ConnectionError):
+            return ModelitoConnectionError(str(exc))
         if isinstance(exc, (json.JSONDecodeError, ValueError)):
             return ModelitoBadResponseError(str(exc))
         return ModelitoProviderError(str(exc))
@@ -288,16 +291,10 @@ class OpenAICompatibleHTTPProvider:
         request_payload.setdefault("model", self.model)
         try:
             data = self._post_json("/chat/completions", request_payload)
-            if isinstance(data, dict):
-                if self.strict and "choices" not in data:
-                    raise ModelitoBadResponseError(
-                        "raw_complete: server returned valid JSON but no choices"
-                    )
-                return data
             if self.strict:
-                raise ModelitoBadResponseError(
-                    "raw_complete: server returned a non-dict JSON response"
-                )
+                return validate_raw_completion(data)
+            if isinstance(data, dict):
+                return data
         except LLMProviderError:
             raise
         except Exception as exc:
@@ -309,6 +306,10 @@ class OpenAICompatibleHTTPProvider:
         request_payload = dict(payload or {})
         request_payload.setdefault("model", self.model)
         request_payload["stream"] = True
+        # Fallback events are substituted only when nothing real was yielded;
+        # a failure after real events is raised so callers never receive a
+        # truncated stream padded with fabricated output.
+        yielded = False
         try:
             req = Request(
                 f"{self.base_url}/chat/completions",
@@ -317,32 +318,17 @@ class OpenAICompatibleHTTPProvider:
                 method="POST",
             )
             with urlopen(req, timeout=self.timeout) as resp:
-                while True:
-                    raw_line = resp.readline()
-                    if not raw_line:
-                        break
-                    line = raw_line.decode("utf-8", errors="ignore").strip()
-                    if not line:
-                        continue
-                    if line.startswith("data:"):
-                        line = line[5:].lstrip()
-                    if line == "[DONE]":
-                        break
-                    try:
-                        event = json.loads(line)
-                    except Exception:
-                        if self.strict:
-                            raise ModelitoBadResponseError(
-                                f"raw_stream: unable to parse stream event: {line!r}"
-                            )
-                        continue
-                    if isinstance(event, dict):
-                        yield event
-                return
+                for event in iter_raw_stream_events(
+                    resp.readline, strict=self.strict
+                ):
+                    yielded = True
+                    yield event
+            return
         except LLMProviderError:
-            raise
+            if self.strict or yielded:
+                raise
         except Exception as exc:
-            if self.strict:
+            if self.strict or yielded:
                 raise self._classify_error(exc) from exc
         yield from self._fallback_stream_events(request_payload)
 
@@ -450,16 +436,18 @@ class OpenAICompatibleHTTPProvider:
         if isinstance(settings, dict):
             payload.update(settings)
 
+        yielded = False
         try:
             for event in self.raw_stream(payload):
                 text = _extract_stream_text(event)
                 if text:
+                    yielded = True
                     yield text
             return
         except LLMProviderError:
             raise
         except Exception as exc:
-            if self.strict:
+            if self.strict or yielded:
                 raise self._classify_error(exc) from exc
 
         # Non-strict deterministic stream fallback.

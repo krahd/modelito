@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 
 class Role(Enum):
@@ -33,6 +33,28 @@ class Response:
 Messages = List[Message]
 
 
+def _content_text(content: Any) -> str:
+    """Return message text without inventing any.
+
+    ``None`` (for example an assistant tool-call message) becomes ``""``
+    rather than the literal string ``"None"``. OpenAI-style content-part
+    lists contribute their ``text`` parts.
+    """
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = [
+            part["text"] if isinstance(part, Mapping) else part
+            for part in content
+            if isinstance(part, str)
+            or (isinstance(part, Mapping) and isinstance(part.get("text"), str))
+        ]
+        return "".join(parts)
+    return str(content)
+
+
 def flatten_message_inputs(messages: Iterable[Any]) -> List[Dict[str, str]]:
     """Convert supported message inputs into OpenAI-style dicts.
 
@@ -46,11 +68,11 @@ def flatten_message_inputs(messages: Iterable[Any]) -> List[Dict[str, str]]:
             out.append({"role": message.role, "content": message.content})
         elif isinstance(message, str):
             out.append({"role": "user", "content": message})
-        elif isinstance(message, dict):
+        elif isinstance(message, Mapping):
             out.append(
                 {
-                    "role": str(message.get("role", "user")),
-                    "content": str(message.get("content", "")),
+                    "role": str(message.get("role") or "user"),
+                    "content": _content_text(message.get("content")),
                 }
             )
         else:

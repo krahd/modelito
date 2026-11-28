@@ -228,6 +228,7 @@ class GeminiProvider:
                 pass
             return ""
 
+        yielded = False
         gen = self._client or self._gemini_mod
         if gen is not None:
             try:
@@ -241,11 +242,13 @@ class GeminiProvider:
                         ):
                             txt = _extract_delta_text(e)
                             if txt:
+                                yielded = True
                                 yield txt
                         return
                     except TypeError:
                         # generate_text might not be iterable; fall through
-                        pass
+                        if yielded:
+                            raise
 
                 # client.generate_text streaming shape
                 if hasattr(gen, "client") and hasattr(gen.client, "generate_text"):
@@ -257,12 +260,16 @@ class GeminiProvider:
                         ):
                             txt = _extract_delta_text(e)
                             if txt:
+                                yielded = True
                                 yield txt
                         return
                     except Exception:
-                        pass
+                        if yielded:
+                            raise
             except Exception:
-                pass
+                if yielded:
+                    # Never append fallback text after real streamed output.
+                    raise
 
         # Fallback deterministic chunking
         text = self.summarize(messages, settings=settings)

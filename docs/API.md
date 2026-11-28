@@ -240,7 +240,8 @@ Structured output helpers
 `Client.chat_json(messages, schema=None, settings=None, strict_schema=False) -> dict`
 : Request structured JSON output and return a parsed `dict`; optionally apply
   key-presence schema checks and stricter runtime validation when
-  `strict_schema=True`.
+  `strict_schema=True`. Raises `ValueError` when the reply is not JSON text or
+  is valid JSON that is not an object (for example `[]` or `"text"`).
 
 `Client.chat_parsed(messages, schema, settings=None, strict_schema=True) -> Any`
 : Request structured JSON output and return a parsed schema object when
@@ -262,14 +263,27 @@ passthrough.
 : Send a raw OpenAI-compatible request payload and return the complete response
   dict. All standard OpenAI request fields are preserved: `model`, `messages`,
   `tools`, `tool_choice`, `temperature`, `max_tokens`, etc.
-  Raises `ModelitoBadResponseError` or `ModelitoConnectionError` in strict mode;
-  non-strict mode returns a deterministic fallback response dict.
+  In strict mode the response must be an object with a non-empty `choices` list
+  of objects (`ModelitoBadResponseError` otherwise); an `error` body raises
+  `ModelitoProviderError`; transport failures raise `ModelitoConnectionError` or
+  `ModelitoTimeoutError`. Strict Ollama completions are single-attempt.
+  Non-strict mode returns a deterministic fallback response dict.
 
 `raw_stream(payload: dict[str, Any]) -> Iterable[dict[str, Any]]`
 : Send a raw OpenAI-compatible request with `stream=True` and yield parsed JSON
   chunks from the Server-Sent Events (SSE) stream. The generator yields `dict`
   objects with keys like `choices`, `delta`, etc., stopping at the `[DONE]` marker.
-  Raises on malformed events in strict mode; non-strict mode yields fallback chunks.
+  In strict mode, end-of-file before `[DONE]` raises `ModelitoBadResponseError`,
+  so a truncated stream never looks complete; malformed, non-object or
+  non-UTF-8 events also raise. In both modes an event with an `error` member, or
+  an SSE `event: error` frame, raises `ModelitoProviderError`. SSE comments,
+  `event`/`id`/`retry` fields, CRLF and multi-line `data` are parsed; servers
+  that omit blank lines between events are tolerated. Non-strict mode yields
+  fallback chunks only when the request fails before any event was yielded; a
+  failure after real events is raised rather than padded with fallback output.
+  `modelito-serve` forwards a mid-stream failure as an OpenAI-style error event
+  and withholds `[DONE]`; a failure before the first event returns a JSON error
+  with the matching HTTP status.
 
 **Tool preservation**: These methods are designed to preserve tool definitions and
 function calling metadata. When using `OllamaProvider` with `modelito-serve`, you can

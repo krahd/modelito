@@ -41,5 +41,8 @@ jobs:
         env:
           # Ensure installers that check env flags are disabled by default
           ALLOW_OLLAMA_INSTALL: '0'
+          RUN_OLLAMA_INTEGRATION: '1'
+          # Set the OLLAMA_MODEL repository variable to an installed chat model.
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
         run: |
           pytest tests/integration/test_integration_ollama_stream.py -q

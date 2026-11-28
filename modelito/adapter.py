@@ -198,6 +198,7 @@ class OllamaHTTPClient:
             # single-string prompt
             payload["prompt"] = str(messages or "")
 
+        yielded = False
         try:
             from .ollama_service import endpoint_url, json_post, server_is_up
 
@@ -262,6 +263,7 @@ class OllamaHTTPClient:
                                 try:
                                     obj = json.loads(s2)
                                 except Exception:
+                                    yielded = True
                                     yield s2
                                     continue
                                 # common shapes
@@ -269,16 +271,22 @@ class OllamaHTTPClient:
                                     if "token" in obj and isinstance(
                                         obj.get("token"), str
                                     ):
+                                        yielded = True
                                         yield str(obj.get("token") or "")
                                         continue
                                     if "text" in obj and isinstance(
                                         obj.get("text"), str
                                     ):
+                                        yielded = True
                                         yield str(obj.get("text") or "")
                                         continue
+                                yielded = True
                                 yield s2
                             return
                 except Exception:
+                    if yielded:
+                        # Never retry or append fallback text after real output.
+                        raise
                     logger.debug("stream via httpx failed, falling back", exc_info=True)
 
             # HTTP fallback streaming using urlopen/readline (matches existing shim)
@@ -312,23 +320,32 @@ class OllamaHTTPClient:
                         try:
                             obj = json.loads(s2)
                         except Exception:
+                            yielded = True
                             yield s2
                             continue
                         if isinstance(obj, dict):
                             if "token" in obj and isinstance(obj.get("token"), str):
+                                yielded = True
                                 yield str(obj.get("token") or "")
                                 continue
                             if "text" in obj and isinstance(obj.get("text"), str):
+                                yielded = True
                                 yield str(obj.get("text") or "")
                                 continue
+                        yielded = True
                         yield s2
                     return
             except Exception:
+                if yielded:
+                    # Never retry or append fallback text after real output.
+                    raise
                 logger.debug("stream fallback urlopen failed", exc_info=True)
 
         except Exception:
-            # server not available or other transient error — fall through
-            pass
+            # server not available or other transient error — fall through,
+            # unless text was already streamed (never append fallback text).
+            if yielded:
+                raise
 
         # Final deterministic fallback: flatten prompt and yield fixed-size chunks
         prompt = ""

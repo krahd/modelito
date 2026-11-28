@@ -384,8 +384,9 @@ class Client:
             Parsed JSON dict from the provider response.
 
         Raises:
-            ValueError: If the provider response is not valid JSON, or if
-                *schema* is given and required keys are missing.
+            ValueError: If the provider response is not valid JSON, is valid
+                JSON but not an object (for example ``[]`` or ``"text"``), or
+                if *schema* is given and required keys are missing.
         """
         merged: Dict[str, Any] = dict(settings or {})
         merged["response_format"] = {"type": "json_object"}
@@ -396,10 +397,20 @@ class Client:
         else:
             text = self.summarize(messages, merged)
 
+        if not isinstance(text, str):
+            raise ValueError(
+                f"Provider did not return JSON text: got {type(text).__name__}"
+            )
         try:
-            result: dict = json.loads(text)
+            parsed = json.loads(text)
         except json.JSONDecodeError as exc:
             raise ValueError(f"Provider did not return valid JSON: {text!r}") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError(
+                "Provider returned JSON that is not an object: "
+                f"{type(parsed).__name__} {text!r}"
+            )
+        result: Dict[str, Any] = parsed
 
         if schema is not None:
             annotations = getattr(schema, "__annotations__", None)
@@ -447,5 +458,12 @@ class Client:
 
     # Expose provider-specific features if needed
     def __getattr__(self, item):
-        # Allow access to provider-specific methods/attributes
-        return getattr(self.provider, item)
+        # Allow access to provider-specific methods/attributes. Look up the
+        # provider without re-entering __getattr__ so a partially constructed
+        # instance (copy, pickle, or a failed __init__) raises AttributeError
+        # instead of recursing until RecursionError.
+        try:
+            provider = self.__dict__["provider"]
+        except KeyError:
+            raise AttributeError(item) from None
+        return getattr(provider, item)

@@ -4,7 +4,7 @@ Mock Provider for Modelito
 """
 
 from typing import Iterable, List, Optional, Dict, Any
-from .messages import Message, Response
+from .messages import Message, Response, flatten_message_inputs
 
 
 class MockProvider:
@@ -17,7 +17,9 @@ class MockProvider:
     def summarize(
         self, messages: Iterable[Message], settings: Optional[Dict[str, Any]] = None
     ) -> str:
-        return "[MOCK] " + " ".join(m.content for m in messages)
+        return "[MOCK] " + " ".join(
+            item["content"] for item in flatten_message_inputs(messages)
+        )
 
     def stream(
         self, messages: Iterable[Message], settings: Optional[Dict[str, Any]] = None

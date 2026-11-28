@@ -2,6 +2,42 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.4.9 - 2026-11-28
+
+- Strict raw streams (`OllamaProvider`, `OpenAICompatibleHTTPProvider` and its
+  presets) require `data: [DONE]`; end-of-file before it raises
+  `ModelitoBadResponseError` instead of ending as a successful stream.
+- In-stream `error` events and SSE `event: error` frames raise
+  `ModelitoProviderError` instead of being yielded as ordinary chunks.
+- Shared SSE parser: comments, `event`/`id`/`retry` fields, CRLF, multi-line
+  `data`, strict UTF-8 decoding; newline-only event separation still accepted.
+- Strict `raw_complete()` requires a non-empty `choices` list of objects and
+  maps `error` bodies to `ModelitoProviderError`. Ollama's strict raw completion
+  is single-attempt and classifies connection/timeout failures correctly
+  (previously every transport failure surfaced as `ModelitoProviderError`).
+- No stream (Ollama native/raw, OpenAI-compatible, OpenAI, Claude, Gemini,
+  adapter) appends deterministic fallback output after real output was yielded;
+  the failure is raised instead.
+- Strict native Ollama streaming accepts thinking/tool-call chunks that omit
+  `content` (Ollama 0.40.16 sends `content: ""`, which was already accepted).
+- `OpenAIProvider`: streaming uses `chat.completions.create(stream=True)` with
+  the official SDK (its `stream()` helper is not a chunk iterator, so raw and
+  text streaming previously never streamed); `strict=True` now propagates
+  errors from `summarize()`/`stream()` instead of echoing the prompt;
+  `list_models()` uses `client.models.list()`; an injected client is used
+  without the SDK installed; an empty reply no longer triggers a legacy retry.
+- `Client.chat_json()` rejects valid JSON that is not an object. `Client` no
+  longer recurses in `__getattr__` when copied or partially constructed.
+- `modelito-serve`: POST routes bind the request correctly under real FastAPI
+  (previously every chat/embeddings POST returned 422); mid-stream failures
+  become an error event without `[DONE]`; pre-stream failures return JSON errors.
+- `flatten_message_inputs()` maps `content: None` to `""` (not `"None"`), joins
+  text content parts and accepts any mapping. `MockProvider` accepts all
+  `MessageInput` forms. `OllamaConnector` preserves typed provider errors and
+  records generator inputs in `acomplete()` history.
+- The Ollama integration test requires `RUN_OLLAMA_INTEGRATION=1` and
+  `OLLAMA_MODEL`; the self-hosted workflow sets both.
+
 ## 1.4.8 - 2026-10-29
 
 - Validate Ollama warm-up completion, errors and model identity; never retry its
