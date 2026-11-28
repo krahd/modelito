@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-11-28 16:20
+Last updated: 2026-11-28 16:58
 
 ## Project purpose
 
@@ -24,11 +24,9 @@ test fallbacks.
   validates completion/model identity without replay; native HTTP uses total
   deadlines; terminal stream fields are validated; readiness checks Ollama's
   version endpoint within budget; generic startup no longer downloads models.
-- BatLLM's 1.4.8 migration is merged into canonical `main` through PR #66:
-  both pins target 1.4.8, catalogue discovery is restored in both interfaces,
-  and successful fixtures carry request model identity. Modelito publication
-  completed on 29 October 2026. No new package release is needed for the
-  workshop test-isolation repair.
+- BatLLM's 1.4.9 dependency update is merged into canonical `main` through
+  PR #73. Runtime and Homebrew pins target 1.4.9, and the local BatLLM
+  environment uses the published package.
 - Python: 3.10–3.12.
 - Licence: MIT.
 - Hosted providers include OpenAI, Anthropic/Claude, Gemini, and Grok.
@@ -196,8 +194,10 @@ are documented in `docs/LOCAL-RUNTIMES.md`.
   [Release-source CI](https://github.com/krahd/modelito/actions/runs/46180393922)
   and [publication](https://github.com/krahd/modelito/actions/runs/46180417642)
   passed. BatLLM's core preflight and non-live suite passed with a fresh public
-  1.4.9 install (**4 passed; 337 passed, 2 skipped**). Live integration was not
-  rerun for the release.
+  1.4.9 install (**4 passed; 337 passed, 2 skipped**), both in an isolated
+  target and its local environment. BatLLM CI passed after retrying a Windows
+  Python 3.10 deadline test that initially timed out before the request was
+  observed. Modelito live integration was not rerun for the release.
 
 - Stream/response contract audit (27 November 2026, America/Montevideo): fresh
   Python 3.12 development installation; **548 passed, 3 skipped** with the
@@ -399,7 +399,7 @@ Historical release/audit evidence below is retained with its original scope.
 
 ## Pending tasks
 
-- Complete the BatLLM 1.4.9 dependency migration. Strict truncated streams and
+- Monitor BatLLM's 1.4.9 dependency migration. Strict truncated streams and
   in-stream errors now raise; strict `OpenAIProvider` no longer echoes prompts.
   Native cross-platform/install-level application acceptance remains distinct
   from automated checks and is tracked in BatLLM's own `STATUS.md`.
@@ -435,7 +435,7 @@ winner table.
 Priority: update 1.4.9 consumers and keep application-owned
 workshop/layout/download concerns in BatLLM.
 
-1. Complete the BatLLM dependency migration; then capture raw
+1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
    model and prompt.
 2. Monitor consumers upgrading to 1.4.9, especially explicit endpoint management,
@@ -493,4 +493,4 @@ workshop/layout/download concerns in BatLLM.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-11-28 16:20
+Last updated: 2026-11-28 16:58
