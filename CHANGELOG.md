@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- Preserve explicit first `error` events in non-strict raw Ollama and
+  OpenAI-compatible streams instead of returning fabricated fallback output.
+  Pre-response transport failures retain the opt-in fallback.
+- Close primed upstream streams on early response closure and ASGI disconnect.
+  Cancellation during a synchronous worker read requests deferred cleanup,
+  preserving cancellation without concurrently closing an executing generator.
+
 ## 1.4.9 - 2026-11-28
 
 - Strict raw streams (`OllamaProvider`, `OpenAICompatibleHTTPProvider` and its

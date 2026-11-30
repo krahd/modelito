@@ -324,6 +324,9 @@ class OpenAICompatibleHTTPProvider:
                     yielded = True
                     yield event
             return
+        except ModelitoProviderError:
+            # Preserve explicit server errors even before the first chunk.
+            raise
         except LLMProviderError:
             if self.strict or yielded:
                 raise
