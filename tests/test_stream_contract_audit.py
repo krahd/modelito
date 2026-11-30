@@ -12,6 +12,7 @@ import asyncio
 import copy
 import json
 import socket
+import threading
 from typing import Any, Iterable, List
 from urllib.error import URLError
 
@@ -170,6 +171,22 @@ def test_non_strict_raw_stream_failure_before_events_still_falls_back(
     provider = factory(monkeypatch, [], strict=False, fail_after=True)
     events = list(provider.raw_stream(PAYLOAD))
     assert events[-1]["choices"][0]["finish_reason"] == "stop"
+
+
+@pytest.mark.parametrize("factory", RAW_FACTORIES)
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [_frame({"error": {"message": "model not found"}})],
+        ["event: error\n", 'data: {"message": "model not found"}\n', "\n"],
+    ],
+)
+def test_non_strict_raw_stream_first_error_is_not_a_fallback(
+    monkeypatch, factory, lines
+):
+    provider = factory(monkeypatch, lines, strict=False)
+    with pytest.raises(ModelitoProviderError, match="model not found"):
+        list(provider.raw_stream(PAYLOAD))
 
 
 # ---------------------------------------------------------------------------
@@ -515,6 +532,187 @@ def test_serve_stream_body_withholds_done_after_mid_stream_failure():
     assert "data: [DONE]\n\n" not in body
     error = json.loads(body[-1][len("data: "):])
     assert "stream ended before [DONE]" in error["error"]["message"]
+
+
+@pytest.mark.parametrize("consume_first", [False, True])
+def test_serve_primed_stream_close_releases_upstream(consume_first):
+    from modelito.serve import _prime_stream
+
+    closed = []
+
+    def events():
+        try:
+            yield CHUNK
+            yield CHUNK
+        finally:
+            closed.append(True)
+
+    upstream = events()
+    primed = _prime_stream(upstream)
+    try:
+        if consume_first:
+            assert next(primed) == CHUNK
+        primed.close()
+        primed.close()
+        assert closed == [True]
+        assert list(primed) == []
+    finally:
+        upstream.close()
+
+
+def test_serve_body_close_releases_primed_upstream():
+    from modelito.serve import _prime_stream, _stream_response_body
+
+    closed = []
+
+    def events():
+        try:
+            yield CHUNK
+            yield CHUNK
+        finally:
+            closed.append(True)
+
+    upstream = events()
+    body = _stream_response_body(_prime_stream(upstream))
+    try:
+        assert next(body).startswith("data: {")
+        body.close()
+        assert closed == [True]
+    finally:
+        upstream.close()
+
+
+@pytest.mark.parametrize("disconnect_at", ["http.response.start", "http.response.body"])
+def test_serve_disconnect_closes_primed_upstream(disconnect_at):
+    pytest.importorskip("fastapi")
+    pytest.importorskip("uvicorn")
+    from starlette.requests import ClientDisconnect
+
+    from modelito.serve import ServeConfig, ServeRuntime, create_app
+
+    closed = []
+
+    def events():
+        try:
+            yield CHUNK
+            yield CHUNK
+        finally:
+            closed.append(True)
+
+    upstream = events()
+
+    class RawProvider:
+        def raw_stream(self, payload):
+            return upstream
+
+    class Request:
+        async def json(self):
+            return dict(PAYLOAD, stream=True)
+
+    provider = RawProvider()
+    runtime = ServeRuntime(
+        config=ServeConfig(),
+        client=Client(provider=MockProvider()),
+        provider=provider,
+        raw_provider=provider,
+    )
+    app = create_app(runtime)
+    handler = next(
+        route.endpoint for route in app.routes
+        if getattr(route, "path", None) == "/v1/chat/completions"
+    )
+
+    async def run():
+        response = await handler(Request())
+
+        async def send(message):
+            if message["type"] == disconnect_at:
+                raise OSError("client disconnected")
+
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        with pytest.raises(ClientDisconnect):
+            await response(
+                {"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send
+            )
+        assert closed == [True]
+
+    try:
+        asyncio.run(run())
+    finally:
+        upstream.close()
+
+
+def test_serve_cancellation_defers_close_until_upstream_read_finishes():
+    pytest.importorskip("fastapi")
+    pytest.importorskip("uvicorn")
+    from modelito.serve import ServeConfig, ServeRuntime, create_app
+
+    release_read = threading.Event()
+    closed = threading.Event()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        read_started = asyncio.Event()
+
+        def events():
+            try:
+                yield CHUNK
+                loop.call_soon_threadsafe(read_started.set)
+                assert release_read.wait(3), "test did not release the upstream read"
+                yield CHUNK
+            finally:
+                closed.set()
+
+        upstream = events()
+
+        class RawProvider:
+            def raw_stream(self, payload):
+                return upstream
+
+        class Request:
+            async def json(self):
+                return dict(PAYLOAD, stream=True)
+
+        provider = RawProvider()
+        app = create_app(ServeRuntime(
+            config=ServeConfig(),
+            client=Client(provider=MockProvider()),
+            provider=provider,
+            raw_provider=provider,
+        ))
+        handler = next(
+            route.endpoint for route in app.routes
+            if getattr(route, "path", None) == "/v1/chat/completions"
+        )
+        response = await handler(Request())
+
+        async def send(message):
+            pass
+
+        async def receive():
+            await asyncio.Event().wait()
+
+        task = asyncio.create_task(response(
+            {"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send
+        ))
+        try:
+            await asyncio.wait_for(read_started.wait(), timeout=3)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            # Cancellation must return promptly without closing an executing
+            # generator or waiting for its blocking provider read to finish.
+            assert not closed.is_set()
+            release_read.set()
+            assert await asyncio.to_thread(closed.wait, 3)
+        finally:
+            release_read.set()
+            if not task.done():
+                task.cancel()
+
+    asyncio.run(run())
 
 
 def test_serve_post_routes_accept_json_body_with_real_fastapi():

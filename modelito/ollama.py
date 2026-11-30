@@ -794,6 +794,10 @@ class OllamaProvider:
                     yielded = True
                     yield event
             return
+        except ModelitoProviderError:
+            # An explicit error event is a server response, not an unavailable
+            # transport. Never replace it with a fabricated successful reply.
+            raise
         except Exception as exc:
             if self.strict or yielded:
                 self._raise_request_error(exc)

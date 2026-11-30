@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-11-28 16:58
+Last updated: 2026-11-30 19:25
 
 ## Project purpose
 
@@ -14,6 +14,10 @@ test fallbacks.
 
 - Package metadata and public PyPI version: `1.4.9`, including the stream and
   response contract repairs described in Recent changes.
+- Follow-up source repairs are unreleased: explicit first raw-stream errors
+  propagate in non-strict mode, and served streams close their upstream on
+  completion, early closure or cancellation. An active synchronous read
+  finishes before deferred cleanup; cancellation does not wait for it.
 - Release tag `v1.4.9` points to `65c7232bd8b13937a1f797ba90bbf78d7a3b9936`.
   Trusted PyPI publication and the GitHub release completed; public package
   Python source matches the release checkout.
@@ -188,6 +192,18 @@ are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
 
+- Follow-up consumer/stream audit (30 November 2026): fresh Python 3.12
+  development environment with OpenAI, FastAPI and httpx; **557 passed, 1
+  skipped**, including **114 server/stream-contract tests**. Ten added
+  regressions cover explicit first error frames, early closure, ASGI
+  disconnect and cancellation during a worker read. Independent review
+  reproduced and verified the cancellation repair. Ruff, mypy (45 source
+  files), legacy-message, dependency consistency and diff checks passed.
+  BatLLM passed **4 core and 349 non-live tests, 2 live skips** against the
+  published 1.4.9 package; all 45 installed Python files matched its source.
+  Live providers and native GUI acceptance were not repeated. These source
+  repairs have not been published as a new package version.
+
 - Release preparation: Python 3.12 non-integration suite **547 passed, 1
   skipped**; Ruff, mypy, legacy-message check, distribution build and twine
   checks passed. Python 3.11 server and stream-contract tests **104 passed**.
@@ -294,6 +310,12 @@ Historical release/audit evidence below is retained with its original scope.
 
 ## Recent changes
 
+- Preserved explicit server error events before the first raw-stream chunk in
+  both non-strict Ollama and OpenAI-compatible providers, while retaining
+  fallback for unavailable transports. Added idempotent served-stream cleanup
+  and deferred closure when cancellation overlaps a synchronous worker read.
+  These repairs do not change BatLLM's strict native Ollama gameplay path.
+
 - Verified an external audit of 1.4.8 and repaired the confirmed defects plus
   further ones found in the same classes. Strict raw streams require `[DONE]`;
   in-stream provider errors raise; a shared SSE parser (`modelito/_sse.py`)
@@ -399,6 +421,9 @@ Historical release/audit evidence below is retained with its original scope.
 
 ## Pending tasks
 
+- The follow-up raw-stream and server-cleanup repairs remain source-only until
+  a separately authorised patch release. BatLLM's verified published baseline
+  remains 1.4.9; its strict native path is unaffected by these two defects.
 - Monitor BatLLM's 1.4.9 dependency migration. Strict truncated streams and
   in-stream errors now raise; strict `OpenAIProvider` no longer echoes prompts.
   Native cross-platform/install-level application acceptance remains distinct
@@ -493,4 +518,4 @@ workshop/layout/download concerns in BatLLM.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-11-28 16:58
+Last updated: 2026-11-30 19:25

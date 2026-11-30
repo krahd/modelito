@@ -12,6 +12,7 @@ import asyncio
 import json
 import logging
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Iterator, List, Optional
@@ -472,7 +473,68 @@ def _sse_done() -> str:
 _NO_EVENT = object()
 
 
-def _prime_stream(events: Iterable[Dict[str, Any]]) -> Iterator[Dict[str, Any]]:
+def _close_stream(iterator: Any) -> None:
+    close = getattr(iterator, "close", None)
+    if callable(close):
+        close()
+
+
+class _PrimedStream(Iterator[Dict[str, Any]]):
+    """A primed iterator that can close even before its first consumer read."""
+
+    def __init__(self, iterator: Iterator[Dict[str, Any]]) -> None:
+        self._iterator = iterator
+        self._closed = False
+        self._reading = False
+        self._upstream_closed = False
+        self._lock = threading.Lock()
+        self._first: Any = _NO_EVENT
+        try:
+            self._first = next(iterator, _NO_EVENT)
+        except BaseException:
+            self.close()
+            raise
+
+    def __next__(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._closed:
+                raise StopIteration
+            if self._first is not _NO_EVENT:
+                first = self._first
+                self._first = _NO_EVENT
+                return first
+            if self._reading:
+                raise RuntimeError("Concurrent reads of one stream are not supported")
+            self._reading = True
+        try:
+            return next(self._iterator)
+        except BaseException:
+            self.close()
+            raise
+        finally:
+            # A response cancellation can request closure while Starlette's
+            # worker is reading. The worker owns the eventual close; the event
+            # loop must neither wait for it nor close an executing generator.
+            with self._lock:
+                self._reading = False
+                close_upstream = self._closed and not self._upstream_closed
+                if close_upstream:
+                    self._upstream_closed = True
+            if close_upstream:
+                _close_stream(self._iterator)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._first = _NO_EVENT
+            close_upstream = not self._reading and not self._upstream_closed
+            if close_upstream:
+                self._upstream_closed = True
+        if close_upstream:
+            _close_stream(self._iterator)
+
+
+def _prime_stream(events: Iterable[Dict[str, Any]]) -> _PrimedStream:
     """Pull the first event eagerly so pre-stream failures surface as errors.
 
     The returned iterator yields that first event followed by the rest. Errors
@@ -480,15 +542,7 @@ def _prime_stream(events: Iterable[Dict[str, Any]]) -> Iterator[Dict[str, Any]]:
     answer with a JSON error and a matching HTTP status instead of a 200
     response that breaks immediately.
     """
-    iterator = iter(events)
-    first = next(iterator, _NO_EVENT)
-
-    def _chain() -> Iterator[Dict[str, Any]]:
-        if first is not _NO_EVENT:
-            yield first  # type: ignore[misc]
-        yield from iterator
-
-    return _chain()
+    return _PrimedStream(iter(events))
 
 
 def _stream_response_body(events: Iterable[Dict[str, Any]]) -> Iterator[str]:
@@ -498,13 +552,16 @@ def _stream_response_body(events: Iterable[Dict[str, Any]]) -> Iterator[str]:
     event and the ``[DONE]`` marker is withheld, so clients can distinguish a
     complete response from an interrupted one.
     """
+    iterator = iter(events)
     try:
-        for event in events:
+        for event in iterator:
             yield _sse_frame(event)
     except Exception as exc:
         LOGGER.warning("upstream stream failed after it started: %s", exc)
         yield _sse_frame(_error_payload(exc))
         return
+    finally:
+        _close_stream(iterator)
     yield _sse_done()
 
 
@@ -549,7 +606,18 @@ def create_app(runtime: ServeRuntime):
             except Exception as exc:
                 return _json_error_response(exc, JSONResponse)
             headers = dict(stream_result.headers)
-            return StreamingResponse(
+
+            # The optional base class is loaded lazily with the server extras.
+            class ClosingStreamingResponse(StreamingResponse):  # type: ignore[valid-type,misc]
+                async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+                    try:
+                        await super().__call__(scope, receive, send)
+                    finally:
+                        # Starlette does not close synchronous body iterators
+                        # on disconnect, including one before the first chunk.
+                        events.close()
+
+            return ClosingStreamingResponse(
                 _stream_response_body(events),
                 media_type="text/event-stream",
                 headers=headers,
