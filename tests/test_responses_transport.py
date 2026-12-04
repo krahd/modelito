@@ -261,3 +261,111 @@ def test_direct_transport_ignores_ambient_proxy(monkeypatch):
     with wire(monkeypatch) as (requests, _):
         assert request().status == "completed"
     assert len(requests) == 1
+
+
+def test_explicit_client_route_preserves_one_native_request(monkeypatch):
+    from modelito import Client, get_provider_capabilities
+
+    assert get_provider_capabilities("openai-responses") == frozenset({"typed_chat"})
+    assert get_provider_capabilities("openai") == frozenset()
+    assert "openai-responses" not in Client.available_embedders()
+    with wire(monkeypatch) as (requests, _):
+        client = Client("openai-responses", model=MODEL, api_key=KEY, timeout=2)
+        result = client.chat(iter(MESSAGES), SETTINGS, options=ChatOptions(capture_reasoning=True))
+        assert result.text == " M \n"
+        assert result.reasoning_text == "B" and result.api_family == "responses"
+        assert requests == [("/v1/responses", "Bearer " + KEY, build())]
+        assert KEY not in repr(client.provider)
+
+
+def test_direct_provider_client_and_capture_defaults(monkeypatch):
+    from modelito import Client, OpenAIResponsesProvider
+
+    with wire(monkeypatch) as (requests, _):
+        provider = OpenAIResponsesProvider(MODEL, api_key=KEY, timeout=2)
+        result = Client(provider).chat(MESSAGES, SETTINGS, options=ChatOptions())
+        assert result.reasoning_text is None and result.raw is None
+        assert result.reasoning_status == "not_requested"
+        assert len(requests) == 1
+
+
+@pytest.mark.parametrize("method", ["chat", "summarize", "stream", "chat_json", "stream_events", "list_models"])
+def test_responses_unsupported_surfaces_do_not_generate(monkeypatch, method):
+    from modelito import Client
+
+    monkeypatch.setattr(transport, "urlopen", lambda *a, **kw: pytest.fail("network attempted"))
+    client = Client("openai-responses", model=MODEL, api_key=KEY, timeout=2)
+    with pytest.raises(ModelitoUnsupportedCapabilityError):
+        result = getattr(client, method)(*(() if method == "list_models" else (MESSAGES,)))
+        if method == "stream":
+            list(result)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"strict": False}, {"base_url": "https://example.invalid"},
+    {"max_retries": 2}, {"client": object()},
+])
+def test_responses_typed_route_rejects_ignored_configuration(monkeypatch, kwargs):
+    from modelito import Client
+
+    monkeypatch.setattr(transport, "urlopen", lambda *a, **kw: pytest.fail("network attempted"))
+    client = Client("openai-responses", model=MODEL, api_key=KEY, timeout=2, **kwargs)
+    with pytest.raises(ModelitoConfigurationError):
+        client.chat(MESSAGES, SETTINGS, options=ChatOptions())
+
+
+def test_no_ambient_credentials_or_auto_hosted_route(monkeypatch):
+    from modelito import Client
+
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    monkeypatch.setattr(transport, "urlopen", lambda *a, **kw: pytest.fail("network attempted"))
+    with pytest.raises(ModelitoConfigurationError, match="explicit API key"):
+        Client("openai-responses", model=MODEL, timeout=2)
+    monkeypatch.setattr(Client, "_provider_from_project_profile", lambda *a: "openai-responses")
+    with pytest.raises(ModelitoConfigurationError, match="explicit provider selection"):
+        Client("auto", model=MODEL, api_key=KEY, timeout=2)
+
+
+def test_hosted_error_is_not_retried_by_client(monkeypatch):
+    from modelito import Client
+
+    with wire(monkeypatch, status=429) as (requests, _):
+        client = Client("openai-responses", model=MODEL, api_key=KEY, timeout=2)
+        with pytest.raises(ModelitoProviderError, match="429"):
+            client.chat(MESSAGES, SETTINGS, options=ChatOptions())
+        assert len(requests) == 1
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"strict": False}, {"base_url": "https://example.invalid"}, {"max_retries": 2},
+])
+def test_direct_registry_dispatch_cannot_drop_configuration(monkeypatch, kwargs):
+    from modelito.provider_registry import get_provider
+
+    monkeypatch.setattr(transport, "urlopen", lambda *a, **kw: pytest.fail("network attempted"))
+    provider = get_provider("openai-responses", model=MODEL, api_key=KEY, timeout=2, **kwargs)
+    with pytest.raises(ModelitoConfigurationError):
+        provider.chat_typed(MESSAGES, SETTINGS, options=ChatOptions())
+
+
+@pytest.mark.parametrize("source", ["env", "prefer", "default", "remote"])
+def test_auto_cannot_select_hosted_candidate_from_other_sources(monkeypatch, source):
+    from modelito import Client
+
+    monkeypatch.setattr(Client, "_provider_from_project_profile", lambda *a: None)
+    monkeypatch.setattr(Client, "_is_macos_apple_silicon", lambda: False)
+    monkeypatch.setattr(Client, "_ollama_probe", lambda *a: {"available": False})
+    monkeypatch.delenv("MODELITO_PROVIDER", raising=False)
+    monkeypatch.delenv("MODELITO_REMOTE_PROVIDER", raising=False)
+    monkeypatch.setattr(transport, "urlopen", lambda *a, **kw: pytest.fail("network attempted"))
+    kwargs = {}
+    if source == "env":
+        monkeypatch.setenv("MODELITO_PROVIDER", "openai-responses")
+    elif source == "prefer":
+        kwargs["prefer"] = ["openai-responses"]
+    elif source == "default":
+        kwargs["default_provider"] = "openai-responses"
+    else:
+        monkeypatch.setenv("MODELITO_REMOTE_PROVIDER", "openai-responses")
+    with pytest.raises(ModelitoConfigurationError, match="explicit provider selection"):
+        Client("auto", model=MODEL, api_key=KEY, timeout=2, **kwargs)
