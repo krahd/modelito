@@ -20,6 +20,7 @@ from modelito.runtime import (
     RuntimeDownloadError,
     RuntimeManager,
     RuntimeOperationError,
+    UnloadedModel,
 )
 
 
@@ -682,3 +683,117 @@ def test_running_inventory_does_not_fall_back_on_http_failure():
             _manager(peer).list_running_models()
         assert caught.value.code == "http"
         assert peer.requests == [("GET", "/api/ps", None)]
+
+
+def _unload(manager, **kwargs):
+    return manager.unload(
+        "tiny", expected_digest="manifest", confirm_shared=True, **kwargs
+    )
+
+
+def test_explicit_unload_observes_acknowledgement_and_running_absence(tmp_path):
+    def running(handler, peer):
+        seen = any(method == "POST" for method, _, _ in peer.requests)
+        entries = [] if seen else [{"name": "tiny:latest", "digest": "manifest"}]
+        _send(handler, {"models": entries + [{"name": "other", "digest": "other"}]})
+
+    with _server(ps=running, generate={
+        "model": "tiny:latest", "done": True, "done_reason": "unload", "response": "",
+    }) as peer:
+        manager = _manager(peer, state_dir=tmp_path / "not-created")
+        result = _unload(manager)
+        assert result == UnloadedModel(
+            "ollama", peer.endpoint, "readiness-test", "tiny", "manifest", "unloaded",
+        )
+        assert peer.requests == [
+            ("GET", "/api/version", None), ("GET", "/api/tags", None),
+            ("GET", "/api/ps", None),
+            ("POST", "/api/generate", {
+                "model": "tiny", "prompt": "", "keep_alive": 0, "stream": False,
+            }),
+            ("GET", "/api/ps", None),
+        ]
+        assert not manager.state_dir.exists()
+
+
+def test_explicit_unload_already_absent_does_not_generate():
+    with _server(ps={"models": []}) as peer:
+        assert _unload(_manager(peer)).disposition == "already_absent"
+        assert all(method == "GET" for method, _, _ in peer.requests)
+
+
+@pytest.mark.parametrize("entries", [
+    [{"name": "tiny:latest", "digest": "new"}],
+    [{"name": "tiny:latest"}],
+    [{"name": "alias:latest", "digest": "manifest"}],
+    [{"name": "tiny", "digest": "manifest"}, {"name": "tiny:latest", "digest": "manifest"}],
+    [{"name": "tiny", "digest": "manifest"}, {"name": "alias", "digest": "manifest"}],
+    [{"name": "tiny", "digest": "manifest", "remote_model": "remote"}],
+])
+def test_unload_refuses_ambiguous_or_changed_running_identity(entries):
+    with _server(ps={"models": entries}) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _unload(_manager(peer))
+        assert caught.value.code in {"target_changed", "remote_model"}
+        assert all(method == "GET" for method, _, _ in peer.requests)
+
+
+@pytest.mark.parametrize("entry", [
+    {"name": "tiny", "digest": "changed"},
+    {"name": "tiny"},
+    {"name": "tiny", "digest": "manifest", "remote_model": "remote"},
+])
+def test_unload_refuses_changed_or_remote_installed_target(entry):
+    with _server(tags={"models": [entry]}) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _unload(_manager(peer))
+        assert caught.value.code in {"target_changed", "remote_model"}
+        assert [path for _, path, _ in peer.requests] == ["/api/version", "/api/tags"]
+
+
+@pytest.mark.parametrize("overrides", [
+    {"done": False}, {"done_reason": "stop"}, {"model": "wrong"},
+    {"response": "unexpected"}, {"thinking": "unexpected"}, {"tool_calls": []},
+])
+def test_unload_rejects_unverified_acknowledgements_without_retry(overrides):
+    response = {
+        "model": "tiny", "done": True, "done_reason": "unload", "response": "",
+    }
+    response.update(overrides)
+    with _server(ps={"models": [{"name": "tiny", "digest": "manifest"}]}, generate=response) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _unload(_manager(peer))
+        assert caught.value.code == "unverified"
+        assert sum(method == "POST" for method, _, _ in peer.requests) == 1
+
+
+def test_unload_acknowledgement_without_observed_absence_is_unverified():
+    with _server(
+        ps={"models": [{"name": "tiny", "digest": "manifest"}]},
+        generate={"model": "tiny", "done": True, "done_reason": "unload", "response": ""},
+    ) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _unload(_manager(peer))
+        assert caught.value.code == "unverified"
+        assert sum(method == "POST" for method, _, _ in peer.requests) == 1
+
+
+@pytest.mark.parametrize("confirmation", [False, None, 1, "true"])
+def test_unload_requires_explicit_confirmation_before_network(confirmation):
+    with _server() as peer:
+        with pytest.raises(ValueError):
+            _manager(peer).unload(
+                "tiny", expected_digest="manifest", confirm_shared=confirmation,
+            )
+        assert peer.requests == []
+
+
+def test_unload_timeout_during_mutation_has_no_retry_or_success():
+    with _server(
+        ps={"models": [{"name": "tiny", "digest": "manifest"}]},
+        generate=_stall,
+    ) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _unload(_manager(peer), timeout=0.5)
+        assert caught.value.code == "timeout"
+        assert sum(method == "POST" for method, _, _ in peer.requests) == 1
