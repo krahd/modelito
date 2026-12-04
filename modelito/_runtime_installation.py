@@ -85,6 +85,10 @@ def inspect_installation(manager: RuntimeManager) -> RuntimeInstallation:
             target = candidate.resolve(strict=True)
             if target.parent == cwd:
                 continue
+            if platform == "darwin" and (target.parent.name.casefold() == "macos" or target.name != "ollama"):
+                continue
+            if platform.startswith("win") and target.suffix.lower() != ".exe":
+                continue
             if not stat.S_ISREG(target.stat().st_mode) or not os.access(target, os.X_OK):
                 continue
         except (FileNotFoundError, NotADirectoryError):

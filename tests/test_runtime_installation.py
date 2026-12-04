@@ -169,3 +169,35 @@ def test_macos_bundle_cli_is_discovered(manager, tmp_path, monkeypatch):
     cli.chmod(0o700)
     monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [cli])
     assert manager.inspect_installation().executable == str(cli.resolve())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symbolic-link and executable fixtures")
+def test_macos_symlink_to_gui_is_rejected(manager, tmp_path, monkeypatch):
+    monkeypatch.setattr(installation, "_platform", lambda: "darwin")
+    gui = tmp_path / "Ollama.app" / "Contents" / "MacOS" / "Ollama"
+    gui.parent.mkdir(parents=True)
+    gui.write_bytes(b"synthetic")
+    gui.chmod(0o700)
+    alias = tmp_path / "ollama"
+    alias.symlink_to(gui)
+    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [alias])
+    assert manager.inspect_installation().status == "not_found"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX executable fixture, not a real Ollama installation")
+def test_explicit_cli_probe_runs_real_synthetic_process(manager, tmp_path, monkeypatch):
+    cli = tmp_path / "ollama"
+    cli.write_text(
+        '#!/bin/sh\n'
+        '[ "$1" = "--version" ] || exit 2\n'
+        '[ -z "$OPENAI_API_KEY" ] || exit 3\n'
+        '[ "$NO_PROXY" = "*" ] || exit 4\n'
+        'case "$OLLAMA_HOST" in http://127.0.0.1:*) ;; *) exit 5 ;; esac\n'
+        'printf "Warning: client version is 0.12.6\\n"\n',
+        encoding="utf-8",
+    )
+    cli.chmod(0o700)
+    monkeypatch.setenv("OPENAI_API_KEY", "private")
+    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [cli])
+    result = manager.verify_installation(expected_executable=str(cli.resolve()), timeout=3)
+    assert result.status == "verified" and result.client_version == "0.12.6"
