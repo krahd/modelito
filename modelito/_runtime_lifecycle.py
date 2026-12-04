@@ -6,8 +6,8 @@ Only this invocation's unpublished child may be cleaned up on startup failure.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from dataclasses import asdict, replace
+from contextlib import ExitStack, contextmanager
+from dataclasses import asdict, dataclass, replace
 import errno
 import hashlib
 import importlib
@@ -26,6 +26,16 @@ from uuid import UUID, uuid4
 
 from ._http_deadline import HTTPCallCancelled, _resolve_addresses
 from ._strict_json import loads
+from ._windows_private_state import (
+    WindowsPrivateHandleEvidence,
+    WindowsPrivateObjectAbsent,
+    WindowsPrivateStateError,
+    open_windows_private_root,
+    publish_windows_private_receipt,
+    read_windows_private_receipt,
+    retire_windows_private_receipt,
+    try_windows_private_lock,
+)
 from .runtime import (
     RuntimeCancelledError,
     RuntimeFailure,
@@ -134,6 +144,8 @@ def _raise(code: str) -> NoReturn:
 def _as_failure(error: Exception) -> RuntimeFailure:
     if isinstance(error, _LifecycleFailure):
         return error.failure
+    if isinstance(error, WindowsPrivateStateError):
+        return _problem("private_state")
     if isinstance(error, (RuntimeCancelledError, HTTPCallCancelled)):
         return _problem("cancelled")
     if isinstance(error, RuntimeOperationError):
@@ -259,6 +271,44 @@ def _supports_private_state():
     return os.name == "posix"
 
 
+@dataclass
+class _WindowsLifecycleState:
+    # This is a held native directory, never a POSIX descriptor or path.
+    # Publication evidence belongs only to this invocation under its lock.
+    handle: int
+    publication: tuple[str, bytes, WindowsPrivateHandleEvidence] | None = None
+
+
+@contextmanager
+def _windows_start_directory(manager, *, create=False):
+    """Internal candidate only; the public platform gate is unchanged."""
+    if os.name != "nt" or create is not True:
+        _raise("unsupported_permissions")
+    with open_windows_private_root(str(manager.state_dir), initialize=True) as (handle, _):
+        yield _WindowsLifecycleState(handle)
+
+
+@contextmanager
+def _windows_lock(manager, directory, deadline, token):
+    # Retry only observed native lock contention, using the existing lifecycle
+    # budget. Never retry an initialization collision, ACL or release failure.
+    with ExitStack() as stack:
+        while True:
+            _remaining(deadline, token)
+            try:
+                stack.enter_context(try_windows_private_lock(
+                    directory.handle, _key(manager) + ".lock", initialize=True,
+                ))
+            except WindowsPrivateStateError as exc:
+                if exc.code != "lock_busy":
+                    raise
+                _pause(deadline, token)
+            else:
+                break
+        _remaining(deadline, token)
+        yield
+
+
 def _open_private(name, directory, *, create=False):
     flags = os.O_RDWR | os.O_CREAT if create else os.O_RDONLY
     descriptor = os.open(
@@ -274,6 +324,10 @@ def _open_private(name, directory, *, create=False):
 
 @contextmanager
 def _lock(manager, directory, deadline, token):
+    if isinstance(directory, _WindowsLifecycleState):
+        with _windows_lock(manager, directory, deadline, token):
+            yield
+        return
     import fcntl
 
     try:
@@ -335,6 +389,14 @@ def _receipt(data, manager):
 def _read_receipt(manager, directory):
     if directory is None:
         return None
+    if isinstance(directory, _WindowsLifecycleState):
+        try:
+            body, _ = read_windows_private_receipt(directory.handle, _key(manager) + ".json")
+        except WindowsPrivateObjectAbsent:
+            return None
+        except WindowsPrivateStateError:
+            _raise("private_state")
+        return _receipt(loads(body), manager)
     descriptor = _open_private(_key(manager) + ".json", directory)
     with os.fdopen(descriptor, "rb") as source:
         body = source.read(_MAX_RECEIPT_BYTES + 1)
@@ -494,6 +556,12 @@ def _write_receipt(manager, directory, receipt):
         if len(body) > _MAX_RECEIPT_BYTES:
             _raise("receipt_write")
         _receipt(loads(body), manager)
+        if isinstance(directory, _WindowsLifecycleState):
+            evidence = publish_windows_private_receipt(
+                directory.handle, _key(manager) + ".json", body,
+            )
+            directory.publication = (receipt.operation_id, body, evidence)
+            return
         _check_directory(manager, directory)
         descriptor = os.open(
             temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -538,6 +606,18 @@ def _check_directory(manager, descriptor):
 
 def _retire_receipt(manager, directory, operation_id):
     try:
+        if isinstance(directory, _WindowsLifecycleState):
+            published = directory.publication
+            # Never retire an old receipt or an uncertain publication, even if
+            # its operation id matches. Compare the exact acknowledged object
+            # and bytes on a native exclusive handle before disposition.
+            if published is not None and published[0] == operation_id:
+                retire_windows_private_receipt(
+                    directory.handle, _key(manager) + ".json",
+                    expected_body=published[1], expected_evidence=published[2],
+                )
+                directory.publication = None
+            return
         receipt = _read_receipt(manager, directory)
         if receipt is not None and receipt.operation_id == operation_id:
             os.unlink(_key(manager) + ".json", dir_fd=directory)
@@ -573,6 +653,11 @@ def _cleanup(child, process, receipt, timeout):
 
 
 def start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout):
+    return _start(manager, timeout=timeout, cancellation=cancellation,
+                  cleanup_timeout=cleanup_timeout, directory_context=_directory)
+
+
+def _start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout, directory_context):
     deadline, token = _arguments(manager, timeout, cancellation)
     cleanup_timeout = _timeout(cleanup_timeout)
     operation_id = uuid4().hex
@@ -612,6 +697,11 @@ def start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout):
         if inspection.failure is None or inspection.failure.code != "connection_refused":
             raise _LifecycleFailure(inspection.failure or _problem("operation_failed"))
         if ownership.receipt_status in {"invalid", "unknown"} or ownership.process_running is True:
+            _raise("existing_process")
+        # The exclusive Windows publisher cannot replace an existing receipt.
+        # Until guarded stale-receipt replacement is available, preserve it
+        # and refuse a new launch rather than delete it or risk a live child.
+        if isinstance(directory, _WindowsLifecycleState) and ownership.receipt_status != "absent":
             _raise("existing_process")
         module = _psutil()
         from .ollama_service import _spawn_ollama_serve
@@ -672,7 +762,8 @@ def start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout):
 
     try:
         resolved, bind_target = _target(manager, deadline, token)
-        with _directory(manager, create=True) as directory:
+        _remaining(deadline, token)
+        with directory_context(manager, create=True) as directory:
             with _lock(manager, directory, deadline, token):
                 try:
                     result = perform(directory, resolved, bind_target)

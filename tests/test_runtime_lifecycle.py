@@ -719,3 +719,126 @@ def test_context_release_failures_cannot_skip_or_repeat_new_child_cleanup(synthe
         assert synthetic.children[0].signals == ["terminate"]
         assert "private close details" not in repr(result)
 
+# These are real NTFS/ACL/lock/receipt operations with synthetic children.
+# The public Windows platform gate must remain unchanged until native
+# process, deadline and application acceptance are separately established.
+windows_candidate = pytest.mark.skipif(os.name != "nt", reason="native Windows state composition")
+
+
+def _candidate_start(runtime, *, timeout=3, cancellation=None):
+    return lifecycle._start(
+        runtime, timeout=timeout, cancellation=cancellation, cleanup_timeout=0.5,
+        directory_context=lifecycle._windows_start_directory,
+    )
+
+
+def _candidate_refusal(monkeypatch, peer):
+    original = RuntimeManager._inspect
+
+    def inspect(runtime, *args, **kwargs):
+        if runtime.endpoint == peer.endpoint and not peer.active:
+            # A synthetic checked refusal, not a Windows socket timing claim.
+            return lifecycle.RuntimeInspection(
+                runtime.provider, runtime.endpoint, runtime.application_id,
+                reachable=False,
+                failure=lifecycle._failure(lifecycle.RuntimeOperationError(
+                    "fixture refusal", code="connection_refused",
+                )),
+            )
+        return original(runtime, *args, **kwargs)
+
+    monkeypatch.setattr(RuntimeManager, "_inspect", inspect)
+
+
+@windows_candidate
+def test_windows_candidate_start_public_gate_and_private_composition(synthetic, tmp_path, monkeypatch):
+    with server() as peer:
+        runtime = manager(peer, tmp_path)
+        assert runtime.start(timeout=2).failure.code == "unsupported_permissions"
+        assert not runtime.state_dir.exists()
+        _candidate_refusal(monkeypatch, peer)
+        synthetic.bind(peer)
+        result = _candidate_start(runtime)
+        assert result.disposition == "started" and result.failure is None
+        assert result.ownership.listener_matches is True
+        assert result.ownership.shutdown_authority == "unknown"
+        assert json.loads(receipt_path(runtime).read_bytes())["operation_id"] == result.operation_id
+        before = receipt_path(runtime).read_bytes()
+        attached = _candidate_start(manager(peer, tmp_path, app="other"))
+        assert attached.disposition == "attached"
+        assert attached.ownership.receipt_status == "foreign"
+        assert receipt_path(runtime).read_bytes() == before
+        assert len(synthetic.launches) == 1 and synthetic.children[0].signals == []
+        assert peer.requests == [("GET", "/api/version", f"127.0.0.1:{peer.port}")] * 2
+
+
+@windows_candidate
+def test_windows_candidate_preserves_stale_receipt_without_new_launch(synthetic, tmp_path, monkeypatch):
+    with server() as peer:
+        runtime = manager(peer, tmp_path)
+        _candidate_refusal(monkeypatch, peer)
+        synthetic.bind(peer)
+        result = _candidate_start(runtime)
+        assert result.disposition == "started"
+        before = receipt_path(runtime).read_bytes()
+        synthetic.children[0].returncode = 0
+        peer.stop()
+        result = _candidate_start(runtime)
+        assert result.failure.code == "existing_process"
+        assert result.ownership.receipt_status == "stale"
+        assert result.cleanup == "not_needed"
+        assert receipt_path(runtime).read_bytes() == before
+        assert len(synthetic.launches) == 1 and synthetic.children[0].signals == []
+
+
+@windows_candidate
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_windows_candidate_cleanup_only_retires_acknowledged_publication(synthetic, tmp_path, monkeypatch, uncertain):
+    with server() as peer:
+        runtime = manager(peer, tmp_path)
+        _candidate_refusal(monkeypatch, peer)
+        synthetic.bind(peer)
+        token = CancellationToken()
+        original = lifecycle.publish_windows_private_receipt
+
+        def publish(*args, **kwargs):
+            evidence = original(*args, **kwargs)
+            if uncertain:
+                raise lifecycle.WindowsPrivateStateError("fixture_post_publication_failure")
+            token.cancel()
+            return evidence
+
+        monkeypatch.setattr(lifecycle, "publish_windows_private_receipt", publish)
+        result = _candidate_start(runtime, cancellation=token)
+        assert result.failure.code == ("receipt_write" if uncertain else "cancelled")
+        assert result.cleanup == "stopped"
+        assert synthetic.children[0].signals == ["terminate"]
+        assert receipt_path(runtime).exists() is uncertain
+
+
+@windows_candidate
+def test_windows_candidate_contended_lock_expires_without_launch(synthetic, tmp_path):
+    with server(active=True) as peer:
+        runtime = manager(peer, tmp_path)
+        with lifecycle.open_windows_private_root(str(runtime.state_dir), initialize=True) as (parent, _):
+            with lifecycle.try_windows_private_lock(parent, lifecycle._key(runtime) + ".lock", initialize=True):
+                result = _candidate_start(runtime, timeout=0.25)
+                assert result.failure.code == "timeout"
+                assert result.cleanup == "not_needed"
+                assert peer.requests == [] and synthetic.launches == []
+                assert not receipt_path(runtime).exists()
+        attached = _candidate_start(runtime)
+        assert attached.disposition == "attached"
+        assert attached.ownership.receipt_status == "absent"
+        assert synthetic.launches == []
+
+
+@windows_candidate
+def test_windows_candidate_missing_ancestor_is_not_created(synthetic, tmp_path):
+    with server(active=True) as peer:
+        runtime = manager(peer, tmp_path, directory=tmp_path / "missing" / "private")
+        result = _candidate_start(runtime)
+        assert result.failure.code == "private_state"
+        assert not runtime.state_dir.parent.exists()
+        assert peer.requests == [] and synthetic.launches == []
+

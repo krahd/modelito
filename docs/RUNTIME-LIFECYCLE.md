@@ -25,6 +25,17 @@ validation remain separate work. This is not a complete portable lifecycle
 release. Ordinary HTTP inspection, inventory, downloads and preparation remain
 available independently of this process capability.
 
+An internal Windows start-composition candidate exercises the same start path
+with a held NTFS root, native participating lock, bounded receipt read and
+exclusive publication. It uses the existing total budget for lock contention,
+never retries other native failures, and retires only an acknowledged exact
+publication from the current failed invocation after verified child cleanup.
+Unknown publication is preserved; stale existing receipts block a fresh launch
+until guarded replacement has been reviewed. Native filesystem tests use
+synthetic process identities and a loopback response, not a real Ollama child.
+Public Windows start/inspect/stop remain gated; native process/GUI acceptance,
+OS-call timing, read-only observation and stale-receipt replacement remain open.
+
 ## Explicit construction
 
 ```python
