@@ -15,6 +15,7 @@ import pytest
 from modelito import runtime
 from modelito.runtime import (
     CancellationToken,
+    DeletedModel,
     RunningModel,
     RuntimeCancelledError,
     RuntimeDownloadError,
@@ -97,7 +98,7 @@ def _server(**responses):
 
         def handle_call(self, method):
             payload = None
-            if method == "POST":
+            if method in {"POST", "DELETE"}:
                 payload = json.loads(
                     self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 )
@@ -117,6 +118,9 @@ def _server(**responses):
 
         def do_POST(self):
             self.handle_call("POST")
+
+        def do_DELETE(self):
+            self.handle_call("DELETE")
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     worker = threading.Thread(
@@ -797,3 +801,102 @@ def test_unload_timeout_during_mutation_has_no_retry_or_success():
             _unload(_manager(peer), timeout=0.5)
         assert caught.value.code == "timeout"
         assert sum(method == "POST" for method, _, _ in peer.requests) == 1
+
+def _delete(manager, **kwargs):
+    return manager.delete(
+        "tiny", expected_digest="manifest", confirm_shared=True, **kwargs
+    )
+
+
+@pytest.mark.parametrize("acknowledgement", [b"", {}])
+def test_delete_requires_acknowledgement_and_observed_tag_absence(acknowledgement):
+    def tags(handler, peer):
+        deleted = any(method == "DELETE" for method, _, _ in peer.requests)
+        entries = [] if deleted else [{"name": "tiny:latest", "digest": "manifest"}]
+        # Another installed tag with identical weights is not the selected tag.
+        _send(handler, {"models": entries + [{"name": "alias:latest", "digest": "manifest"}]})
+
+    with _server(tags=tags, ps={"models": []}, delete=acknowledgement) as peer:
+        assert _delete(_manager(peer)) == DeletedModel(
+            "ollama", peer.endpoint, "readiness-test", "tiny", "manifest"
+        )
+        assert peer.requests == [
+            ("GET", "/api/version", None), ("GET", "/api/tags", None),
+            ("GET", "/api/ps", None), ("GET", "/api/tags", None),
+            ("DELETE", "/api/delete", {"model": "tiny:latest"}),
+            ("GET", "/api/tags", None),
+        ]
+
+
+@pytest.mark.parametrize("running", [
+    {"name": "tiny:latest", "digest": "manifest"},
+    {"name": "tiny:latest"},
+    {"name": "alias:latest", "digest": "manifest"},
+])
+def test_delete_refuses_running_target_without_unloading(running):
+    with _server(ps={"models": [running]}) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _delete(_manager(peer))
+        assert caught.value.code == "model_running"
+        assert all(method == "GET" for method, _, _ in peer.requests)
+
+
+@pytest.mark.parametrize("entry", [
+    {"name": "tiny", "digest": "changed"},
+    {"name": "tiny"},
+    {"name": "tiny", "digest": "manifest", "remote_host": "https://example.invalid"},
+])
+def test_delete_refuses_unverified_or_remote_installed_target(entry):
+    with _server(tags={"models": [entry]}, ps={"models": []}) as peer:
+        with pytest.raises(RuntimeOperationError):
+            _delete(_manager(peer))
+        assert all(method == "GET" for method, _, _ in peer.requests)
+
+
+def test_delete_refuses_changed_target_after_running_inventory():
+    def tags(handler, peer):
+        count = sum(path == "/api/tags" for _, path, _ in peer.requests)
+        _send(handler, {"models": [{"name": "tiny", "digest": "manifest" if count == 1 else "new"}]})
+
+    with _server(tags=tags, ps={"models": []}) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _delete(_manager(peer))
+        assert caught.value.code == "target_changed"
+        assert all(method == "GET" for method, _, _ in peer.requests)
+
+
+@pytest.mark.parametrize("ack", [{"error": "secret"}, {"unexpected": True}, b"invalid"])
+def test_delete_refuses_unverified_acknowledgement(ack):
+    with _server(ps={"models": []}, delete=ack) as peer:
+        with pytest.raises(RuntimeOperationError):
+            _delete(_manager(peer))
+        assert sum(method == "DELETE" for method, _, _ in peer.requests) == 1
+
+
+def test_delete_acknowledgement_without_absence_is_not_success():
+    with _server(ps={"models": []}, delete=b"") as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _delete(_manager(peer))
+        assert caught.value.code == "unverified"
+        assert sum(method == "DELETE" for method, _, _ in peer.requests) == 1
+
+
+@pytest.mark.parametrize("confirmation", [False, None, 1, "true"])
+def test_delete_requires_explicit_confirmation(confirmation):
+    with _server() as peer:
+        with pytest.raises(ValueError):
+            _manager(peer).delete("tiny", expected_digest="manifest", confirm_shared=confirmation)
+        assert peer.requests == []
+
+
+def test_delete_timeout_after_request_delivery_does_not_retry():
+    with _server(ps={"models": []}, delete=_stall) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _delete(_manager(peer), timeout=0.5)
+        assert caught.value.code == "timeout"
+        assert sum(method == "DELETE" for method, _, _ in peer.requests) == 1
+
+
+def test_delete_does_not_relax_other_json_response_contracts():
+    with _server(version=b"") as peer:
+        assert _manager(peer).inspect().failure.code == "protocol"

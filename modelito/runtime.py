@@ -32,6 +32,7 @@ from .exceptions import LLMProviderError
 
 __all__ = [
     "CancellationToken",
+    "DeletedModel",
     "DownloadCompleted",
     "DownloadEvent",
     "DownloadIdentity",
@@ -266,6 +267,17 @@ class UnloadedModel:
     model: str
     digest: str
     disposition: Literal["unloaded", "already_absent"]
+
+
+@dataclass(frozen=True)
+class DeletedModel:
+    """Observed absence of the confirmed installed tag, not a storage guarantee."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    model: str
+    digest: str
 
 
 @dataclass(frozen=True)
@@ -1231,6 +1243,87 @@ class RuntimeManager:
             # substitute another target, and never claim server cancellation.
             raise _map_error(exc) from None
 
+    def delete(
+        self,
+        model: str,
+        *,
+        expected_digest: str,
+        confirm_shared: bool,
+        timeout: float = 30.0,
+        cancellation: CancellationToken | None = None,
+    ) -> DeletedModel:
+        """Delete one confirmed installed tag, then verify its observed absence.
+
+        Refuse a running target or a running alias with the same digest. Never
+        unload automatically. A fresh digest check reduces stale-target risk,
+        but the server offers no atomic compare-and-delete or exclusive lease.
+        The result does not establish reclaimed disk space or future absence.
+        """
+        selected = _model(model)
+        if not isinstance(expected_digest, str) or not expected_digest.strip():
+            raise ValueError("expected_digest must be a previously observed model digest")
+        if confirm_shared is not True:
+            raise ValueError("Deletion requires explicit confirmation of shared storage effects")
+        deadline = time.monotonic() + _timeout(timeout)
+        token = _cancellation(cancellation)
+
+        try:
+            snapshot = self._inspect(selected, deadline, token)
+            if snapshot.failure is not None:
+                raise RuntimeOperationError(
+                    snapshot.failure.message, code=snapshot.failure.code,
+                    status_code=snapshot.failure.status_code,
+                )
+            installed = snapshot.installed_model
+            if installed is None or installed.digest != expected_digest:
+                raise RuntimeOperationError(
+                    "Confirmed model digest is no longer verified", code="target_changed"
+                )
+            if installed.remote_model is not None or installed.remote_host is not None:
+                raise RuntimeOperationError("Remote model deletion is unsupported", code="remote_model")
+            running = self._list_running_models(deadline, token)
+            if any(
+                _canonical_model(entry.name) == _canonical_model(selected)
+                or entry.digest == expected_digest for entry in running
+            ):
+                raise RuntimeOperationError(
+                    "A matching model is running; explicitly resolve shared use first",
+                    code="model_running",
+                )
+            # The extra inventory observation narrows the stale-target window
+            # after checking running models, without claiming atomicity.
+            matching = [
+                entry for entry in self._list_models(deadline, token)
+                if _canonical_model(entry.name) == _canonical_model(selected)
+            ]
+            if len(matching) != 1 or matching[0] != installed:
+                raise RuntimeOperationError(
+                    "Confirmed installed target changed", code="target_changed"
+                )
+            acknowledgement = self._request_object(
+                "/api/delete", deadline, token, payload={"model": installed.name},
+                limit=_MAX_INSPECTION_BYTES, method="DELETE", allow_empty=True,
+            )
+            if acknowledgement:
+                raise RuntimeOperationError(
+                    "Ollama deletion acknowledgement is unverified", code="unverified"
+                )
+            if any(
+                _canonical_model(entry.name) == _canonical_model(selected)
+                for entry in self._list_models(deadline, token)
+            ):
+                raise RuntimeOperationError(
+                    "Target absence in installed inventory is unverified", code="unverified"
+                )
+            _remaining(deadline, token)
+            return DeletedModel(
+                self.provider, self.endpoint, self.application_id, selected, expected_digest
+            )
+        except Exception as exc:
+            # A delivered deletion can have taken effect even on a lost reply.
+            # Do not retry, infer cancellation, or mutate another model.
+            raise _map_error(exc) from None
+
     def _request_object(
         self,
         path: str,
@@ -1239,6 +1332,8 @@ class RuntimeManager:
         *,
         limit: int,
         payload: dict[str, Any] | None = None,
+        method: Literal["DELETE"] | None = None,
+        allow_empty: bool = False,
         on_response: Callable[[], None] | None = None,
         resolved_addresses: _ResolvedAddresses | None = None,
         on_connection: Callable[[tuple[Any, ...]], None] | None = None,
@@ -1255,7 +1350,7 @@ class RuntimeManager:
                 else None
             ),
             headers=headers,
-            method="GET" if payload is None else "POST",
+            method=method or ("GET" if payload is None else "POST"),
         )
         direct = (
             {"use_proxies": False, "resolved_addresses": resolved_addresses,
@@ -1292,6 +1387,6 @@ class RuntimeManager:
                 raise _protocol("Ollama runtime response body is incomplete")
         if len(body) > limit:
             raise _protocol("Ollama runtime response exceeds the size limit")
-        result = _decode_object(body)
+        result = {} if allow_empty and not body else _decode_object(body)
         _remaining(deadline, cancellation)
         return result

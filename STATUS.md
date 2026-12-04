@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 04:42
+Last updated: 2026-12-04 05:50
 
 ## Project purpose
 
@@ -11,6 +11,8 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+- Explicit shared-storage deletion candidate verifies the confirmed installed tag/digest, refuses running targets and aliases, and requires native acknowledgement plus observed installed-tag absence. No automatic unload or retry; native and consumer acceptance remain open. Candidate CI pending.
 
 - The explicit shared-runtime unload candidate checks the confirmed installed digest and current running inventory before sending one no-prompt unload request. It requires a native unload acknowledgement and subsequent observed running-inventory absence; changed or ambiguous identities fail without mutation. No real model is unloaded by tests, and no consumer adoption, native acceptance or public release is claimed. Candidate CI is pending.
 
@@ -631,4 +633,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 04:42
+Last updated: 2026-12-04 05:50
