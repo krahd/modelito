@@ -147,7 +147,9 @@ def _check_dacl(api: _Win32, handle: int, current_sid: int) -> None:
         _require(acl.count == 1, "dacl_not_private")
         ace = C.c_void_p()
         _require(api.get_ace(dacl, 0, C.byref(ace)) and ace.value, "dacl_not_private")
-        address = int(ace.value)
+        address = ace.value
+        if address is None:
+            raise WindowsPrivateStateError("dacl_not_private")
         header = C.cast(ace, C.POINTER(_AceHeader)).contents
         _require(header.type == 0 and header.flags == 0 and header.size >= 16,
                  "dacl_not_private")
