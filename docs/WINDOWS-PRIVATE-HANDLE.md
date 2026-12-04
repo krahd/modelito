@@ -52,8 +52,16 @@ pathname-based cleanup or uncertain destination deletion occurs. This is atomic
 publication to an absent name, not replacement/retirement of a stale receipt,
 a crash-durable directory flush or lifecycle activation.
 
+The internal read candidate opens only an existing receipt under the held
+private parent and participating lock, with read-only access and read-only
+sharing. It refuses ordinary overlapping writers and deleters, empty or
+oversized files, short reads, changing metadata and unsafe identity/ACL
+evidence. It returns exact bytes and observed file identity; schema validation
+and ownership inference remain separate. Mapped writes and same-user
+nonparticipants are outside the guarantee. No missing file is created.
+
 The remaining backend must establish the initial private directory namespace,
-receipt reading and guarded retirement, integrate the lock and publication,
+guarded retirement, integrate the lock, read and publication,
 verify all handles and cleanup, and test actual native process lifecycle.
 A successful ACL observation is not authorisation for any of these operations.
 Existing POSIX paths and Windows capability refusal are unchanged.
