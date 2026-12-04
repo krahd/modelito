@@ -5,11 +5,13 @@ does not prove namespace safety, future permissions, or exclusive process use.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import ctypes as C
 from ctypes import wintypes as W
 from dataclasses import dataclass
 import os
-from typing import Any
+import re
+from typing import Any, Iterator
 
 
 class WindowsPrivateStateError(RuntimeError):
@@ -205,3 +207,137 @@ def inspect_windows_private_handle(
         raise
     except Exception:
         raise WindowsPrivateStateError("native_api_unavailable") from None
+
+
+# Native directory-relative operations are intentionally separate from the
+# read-only inspector. No lifecycle caller is enabled by this primitive.
+class _UnicodeString(C.Structure):
+    _fields_ = [
+        ("length", W.USHORT), ("maximum_length", W.USHORT), ("buffer", C.c_void_p),
+    ]
+
+
+class _ObjectAttributes(C.Structure):
+    _fields_ = [
+        ("length", W.ULONG), ("root", W.HANDLE),
+        ("name", C.POINTER(_UnicodeString)), ("attributes", W.ULONG),
+        ("descriptor", C.c_void_p), ("quality_of_service", C.c_void_p),
+    ]
+
+
+class _IoStatusBlock(C.Structure):
+    _fields_ = [("status_or_pointer", C.c_void_p), ("information", C.c_size_t)]
+
+
+def _child_name(name: str) -> None:
+    # Restricted single ASCII component: never pass alternate data streams,
+    # traversal, NT object paths, DOS device names or normalisation aliases.
+    if (not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", name)
+            or name in (".", "..") or name.endswith(".")
+            or name.split(".", 1)[0].upper() in {
+                "CON", "PRN", "AUX", "NUL",
+                *(f"COM{i}" for i in range(1, 10)),
+                *(f"LPT{i}" for i in range(1, 10)),
+            }):
+        raise WindowsPrivateStateError("invalid_child_name")
+
+
+@contextmanager
+def _private_descriptor(api: _Win32) -> Iterator[C.c_void_p]:
+    """Create a protected explicit owner-only descriptor, without ACL repair."""
+    security = getattr(C, "WinDLL")("advapi32", use_last_error=True)
+    pointer = C.POINTER(C.c_void_p)
+    sid_to_string = _bind(security, "ConvertSidToStringSidW", W.BOOL,
+                          C.c_void_p, pointer)
+    convert = _bind(
+        security, "ConvertStringSecurityDescriptorToSecurityDescriptorW", W.BOOL,
+        W.LPCWSTR, W.DWORD, pointer, C.POINTER(W.DWORD),
+    )
+    token_buffer, sid = _current_sid(api)
+    sid_string, descriptor = C.c_void_p(), C.c_void_p()
+    try:
+        _require(sid_to_string(sid, C.byref(sid_string)) and sid_string.value,
+                 "security_descriptor_unknown")
+        text = C.wstring_at(sid_string)
+        _require(re.fullmatch(r"S-1-[0-9]+(?:-[0-9]+)+", text),
+                 "security_descriptor_unknown")
+        _require(convert(f"O:{text}D:P(A;;FA;;;{text})", 1,
+                         C.byref(descriptor), None) and descriptor.value,
+                 "security_descriptor_unknown")
+        _require(token_buffer is not None, "token_unknown")
+        yield descriptor
+    finally:
+        if descriptor.value:
+            api.free(descriptor)
+        if sid_string.value:
+            api.free(sid_string)
+
+
+def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
+                   create: bool, descriptor: C.c_void_p | None) -> int:
+    ntdll = getattr(C, "WinDLL")("ntdll", use_last_error=True)
+    nt_create = _bind(
+        ntdll, "NtCreateFile", W.LONG, C.POINTER(C.c_void_p), W.ULONG,
+        C.POINTER(_ObjectAttributes), C.POINTER(_IoStatusBlock),
+        C.c_void_p, W.ULONG, W.ULONG, W.ULONG, W.ULONG, C.c_void_p, W.ULONG,
+    )
+    buffer = C.create_unicode_buffer(name)
+    # The restricted ASCII name uses one UTF-16 code unit per character.
+    native_name = _UnicodeString(2 * len(name), 2 * (len(name) + 1),
+                                 C.cast(buffer, C.c_void_p))
+    attributes = _ObjectAttributes(
+        C.sizeof(_ObjectAttributes), parent, C.pointer(native_name),
+        0x40, descriptor, None,  # OBJ_CASE_INSENSITIVE; no inheritable handle.
+    )
+    io_status, handle = _IoStatusBlock(), C.c_void_p()
+    # Single component anchored to a held directory; never follow the final
+    # reparse point. FILE_CREATE is exclusive and FILE_OPEN never creates.
+    # Synchronous handle, read/write sharing only (no delete sharing).
+    flags = 0x00200020 | (0x00000001 if directory else 0x00000040)
+    disposition = 2 if create else 1
+    status = nt_create(C.byref(handle), 0x001F01FF, C.byref(attributes),
+                       C.byref(io_status), None, 0x80, 3, disposition,
+                       flags, None, 0)
+    value = handle.value
+    if (status != 0 or value is None or value == C.c_void_p(-1).value
+            or io_status.information != (2 if create else 1)):
+        if value and value != C.c_void_p(-1).value:
+            api.close(value)
+        raise WindowsPrivateStateError("child_open_failed")
+    return int(value)
+
+
+@contextmanager
+def open_windows_private_child(
+    parent: int, name: str, *, directory: bool, create: bool = False,
+) -> Iterator[tuple[int, WindowsPrivateHandleEvidence]]:
+    """Open or exclusively create one private child of a checked parent handle.
+
+    Caller must keep the no-follow parent handle open and must not concurrently
+    close or repurpose it. This primitive does not open a pathname, traverse
+    multiple components, repair ACLs, acquire a lock, or establish process
+    ownership. The child handle is valid only inside the context. A failed
+    post-create verification may leave an empty object; never delete an
+    unverified target as compensation.
+    """
+    _child_name(name)
+    if type(directory) is not bool or type(create) is not bool:
+        raise ValueError("directory and create must be booleans")
+    before = inspect_windows_private_handle(parent, directory=True)
+    api = _Win32()
+    if create:
+        with _private_descriptor(api) as descriptor:
+            handle = _relative_open(api, parent, name, directory=directory,
+                                    create=True, descriptor=descriptor)
+    else:
+        handle = _relative_open(api, parent, name, directory=directory,
+                                create=False, descriptor=None)
+    try:
+        evidence = inspect_windows_private_handle(handle, directory=directory)
+        after = inspect_windows_private_handle(parent, directory=True)
+        _require(after == before and evidence.volume_serial == before.volume_serial,
+                 "namespace_identity_unknown")
+        yield handle, evidence
+    finally:
+        _require(api.close(handle), "child_close_failed")
