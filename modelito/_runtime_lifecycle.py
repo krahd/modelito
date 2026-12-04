@@ -488,6 +488,7 @@ def inspect_lifecycle(manager: RuntimeManager, *, timeout, cancellation):
 def _write_receipt(manager, directory, receipt):
     temporary = f"{_key(manager)}.{receipt.operation_id}.tmp"
     descriptor = None
+    published = False
     try:
         body = json.dumps(asdict(receipt), allow_nan=False, sort_keys=True).encode("utf-8")
         if len(body) > _MAX_RECEIPT_BYTES:
@@ -499,23 +500,33 @@ def _write_receipt(manager, directory, receipt):
             0o600, dir_fd=directory,
         )
         _private(os.fstat(descriptor))
-        with os.fdopen(descriptor, "wb") as target:
-            descriptor = None
+        with os.fdopen(descriptor, "wb", closefd=False) as target:
             target.write(body)
             target.flush()
             os.fsync(target.fileno())
         os.replace(temporary, _key(manager) + ".json", src_dir_fd=directory, dst_dir_fd=directory)
+        published = True
         os.fsync(directory)
         _check_directory(manager, directory)
     except Exception:
         _raise("receipt_write")
     finally:
         if descriptor is not None:
-            os.close(descriptor)
-        try:
-            os.unlink(temporary, dir_fd=directory)
-        except OSError:
-            pass
+            try:
+                # Never remove a name we failed to create, a replacement,
+                # or a name reintroduced after successful publication.
+                if not published:
+                    opened = os.fstat(descriptor)
+                    current = os.stat(temporary, dir_fd=directory, follow_symlinks=False)
+                    _private(opened)
+                    _private(current)
+                    if (opened.st_dev, opened.st_ino) == (current.st_dev, current.st_ino):
+                        os.unlink(temporary, dir_fd=directory)
+            except (OSError, _LifecycleFailure):
+                # Uncertain temporary objects remain private and untouched.
+                pass
+            finally:
+                os.close(descriptor)
 
 
 def _check_directory(manager, descriptor):
