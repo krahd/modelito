@@ -43,6 +43,8 @@ __all__ = [
     "RuntimeDownloadError",
     "RuntimeFailure",
     "RuntimeInspection",
+    "RuntimeInstallation",
+    "RuntimeInstallPlan",
     "RuntimeLifecycleInspection",
     "RuntimeManager",
     "RuntimeOperationError",
@@ -114,6 +116,35 @@ class RuntimeInspection:
     installed: bool | None = field(default=None, init=False)
     ownership: Literal["unknown"] = field(default="unknown", init=False)
     model_ready: bool | None = field(default=None, init=False)
+
+
+@dataclass(frozen=True)
+class RuntimeInstallation:
+    """Local CLI evidence, independent of server availability or readiness."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    status: Literal["candidate_found", "not_found", "verified", "unknown", "unsupported"]
+    executable: str | None = None
+    client_version: str | None = None
+    failure: RuntimeFailure | None = None
+
+
+@dataclass(frozen=True)
+class RuntimeInstallPlan:
+    """Official, user-mediated installation/update steps; never a success receipt."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    action: Literal["install", "update"]
+    platform: str
+    status: Literal["awaiting_user", "unsupported"]
+    instructions_url: str | None = None
+    download_url: str | None = None
+    instructions: str = ""
+    may_require_privilege: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -736,6 +767,33 @@ class RuntimeManager:
     @property
     def state_dir(self) -> Path | None:
         return self._state_dir
+
+    def inspect_installation(self) -> RuntimeInstallation:
+        """Discover a local CLI candidate without executing it or contacting a server."""
+        from ._runtime_installation import inspect_installation
+
+        return inspect_installation(self)
+
+    def plan_installation(
+        self, *, action: Literal["install", "update"] = "install",
+    ) -> RuntimeInstallPlan:
+        """Describe an official interactive workflow without launching or downloading."""
+        from ._runtime_installation import plan_installation
+
+        return plan_installation(self, action)
+
+    def verify_installation(
+        self, *, expected_executable: str, timeout: float = 5.0,
+    ) -> RuntimeInstallation:
+        """Explicitly verify the selected CLI's reported client version.
+
+        Reinspect after the user's installer step. The expected path must
+        match the current candidate. This is not signature, server readiness
+        or installer authenticity verification.
+        """
+        from ._runtime_installation import verify_installation
+
+        return verify_installation(self, expected_executable, timeout)
 
     def inspect_ownership(
         self, *, timeout: float = 5.0,
