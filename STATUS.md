@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 05:50
+Last updated: 2026-12-04 06:43
 
 ## Project purpose
 
@@ -12,9 +12,11 @@ test fallbacks.
 
 ## Current state
 
-- Explicit shared-storage deletion candidate verifies the confirmed installed tag/digest, refuses running targets and aliases, and requires native acknowledgement plus observed installed-tag absence. No automatic unload or retry; native and consumer acceptance remain open. Candidate CI pending.
+- Internal [Responses output contract candidate](docs/RESPONSES-OUTPUT-CANDIDATE.md) implements bounded unit-8 payload mapping and deterministic regression fixtures. No hosted transport, advertised capability, credential use, paid inference or provider default change. Initial head `caa0b787` passed all six applicable PR checks (1,300 passed / 5 skipped on each Python 3.10–3.12, 754 / 71 Windows Ollama regressions, lint and both 27-test Disk Organiser compatibility suites). A follow-up validates the native response envelope and zero usage; its exact-head CI is pending. Windows ACL and local native acceptance remain open.
 
-- The explicit shared-runtime unload candidate checks the confirmed installed digest and current running inventory before sending one no-prompt unload request. It requires a native unload acknowledgement and subsequent observed running-inventory absence; changed or ambiguous identities fail without mutation. No real model is unloaded by tests, and no consumer adoption, native acceptance or public release is claimed. Candidate CI is pending.
+- Explicit shared-storage deletion candidate verifies the confirmed installed tag/digest, refuses running targets and aliases, and requires native acknowledgement plus observed installed-tag absence. No automatic unload or retry; native acceptance remains open. Paired BatLLM candidate #85 is merged; all 22 subsequent BatLLM main checks and seven Modelito main checks passed.
+
+- The explicit shared-runtime unload candidate checks the confirmed installed digest and current running inventory before sending one no-prompt unload request. It requires a native unload acknowledgement and subsequent observed running-inventory absence; changed or ambiguous identities fail without mutation. No real model is unloaded by tests; BatLLM candidate adoption is merged through #85. Native acceptance and public release remain open.
 
 - A separate read-only running-model inventory candidate (`RuntimeManager.list_running_models`) queries `/api/ps` under the existing deadline/cancellation transport, retaining provider-reported memory counters and expiry separately from installed inventory and readiness. No model mutation or consumer activation is introduced. All six applicable PR checks passed at `953c81c296abe83822f960a664b2f5f7e2143563`; native evidence remains pending.
 
@@ -633,4 +635,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 05:50
+Last updated: 2026-12-04 06:43
