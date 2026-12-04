@@ -97,8 +97,11 @@ malformed version responses, HTTP errors and unidentified listeners do not
 authorise a launch. A live or uncertain recorded process also prevents another
 launch when the endpoint is unavailable.
 
-The existing `resolve_ollama_command()` performs installed-binary lookup using
-its established PATH/platform candidates. The same private detached-spawn
+The candidate uses the same read-only `RuntimeManager.inspect_installation()`
+[discovery](RUNTIME-INSTALLATION.md) as explicit setup. Missing, unknown and
+unsupported installation evidence prevent launch; no legacy resolver fallback
+or implicit CLI version probe is used. Candidate discovery is not signature or
+version verification. The same private detached-spawn
 mechanism serves the legacy and candidate paths. The candidate launches exactly
 `ollama serve`, without model arguments, a shell, alternate executables or
 implicit installation. Process identity inspection uses optional `psutil`;

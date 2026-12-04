@@ -13,7 +13,7 @@ import pytest
 from modelito import _http_deadline as transport
 from modelito import _runtime_lifecycle as lifecycle
 from modelito import ollama_service
-from modelito.runtime import CancellationToken, RuntimeManager
+from modelito.runtime import CancellationToken, RuntimeInstallation, RuntimeManager
 from test_runtime_lifecycle import Peer, manager, posix, server
 from test_runtime_lifecycle import synthetic as synthetic
 
@@ -205,7 +205,8 @@ def test_frozen_transport_addresses_cannot_retarget_another_origin():
 @posix
 def test_missing_installed_binary_never_launches_or_selects_another_endpoint(synthetic, tmp_path, monkeypatch):
     with server() as peer:
-        monkeypatch.setattr(ollama_service, "resolve_ollama_command", lambda: (_ for _ in ()).throw(FileNotFoundError("secret path")))
+        monkeypatch.setattr(RuntimeManager, "inspect_installation", lambda self: RuntimeInstallation(
+            self.provider, self.endpoint, self.application_id, "not_found"))
         result = manager(peer, tmp_path).start(timeout=1)
         assert result.failure.code == "not_installed" and synthetic.launches == []
         assert "secret path" not in repr(result)
@@ -287,13 +288,59 @@ def test_directory_replacement_during_receipt_commit_cannot_publish_started(synt
 def test_cancellation_after_binary_lookup_prevents_launch(synthetic, tmp_path, monkeypatch):
     token = CancellationToken()
 
-    def resolved():
+    def resolved(self):
         token.cancel()
-        return "/synthetic/ollama"
+        return RuntimeInstallation(self.provider, self.endpoint, self.application_id,
+                                   "candidate_found", executable="/synthetic/ollama")
 
-    monkeypatch.setattr(ollama_service, "resolve_ollama_command", resolved)
+    monkeypatch.setattr(RuntimeManager, "inspect_installation", resolved)
     with server() as peer:
         result = manager(peer, tmp_path).start(cancellation=token)
         assert result.disposition == "cancelled" and result.cleanup == "not_needed"
         assert synthetic.launches == []
 
+
+
+@posix
+@pytest.mark.parametrize("status", ["unknown", "unsupported"])
+def test_uncertain_discovery_never_launches(synthetic, tmp_path, monkeypatch, status):
+    monkeypatch.setattr(RuntimeManager, "inspect_installation", lambda self: RuntimeInstallation(
+        self.provider, self.endpoint, self.application_id, status))
+    with server() as peer:
+        result = manager(peer, tmp_path).start(timeout=1)
+        assert result.failure.code == "installation_unknown"
+        assert not synthetic.launches
+
+
+@posix
+def test_start_uses_installation_discovery_without_implicit_version_probe(synthetic, tmp_path, monkeypatch):
+    from modelito._runtime_installation import inspect_installation
+
+    executable = tmp_path / "bin" / "ollama"
+    executable.parent.mkdir()
+    executable.write_text("synthetic; must not execute", encoding="utf-8")
+    executable.chmod(0o700)
+    monkeypatch.setattr(RuntimeManager, "inspect_installation", inspect_installation)
+    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [executable])
+    monkeypatch.setattr(RuntimeManager, "verify_installation", lambda *a, **kw: pytest.fail("Implicit version probe"))
+    with server() as peer:
+        synthetic.bind(peer)
+        result = manager(peer, tmp_path).start(timeout=1)
+        assert result.disposition == "started"
+        assert synthetic.launches[0][0] == str(executable.resolve())
+        assert result.ownership.receipt.executable == str(executable.resolve())
+
+
+@posix
+def test_start_rejects_non_executable_discovery_candidate(synthetic, tmp_path, monkeypatch):
+    from modelito._runtime_installation import inspect_installation
+
+    executable = tmp_path / "ollama"
+    executable.write_text("not executable", encoding="utf-8")
+    executable.chmod(0o600)
+    monkeypatch.setattr(RuntimeManager, "inspect_installation", inspect_installation)
+    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [executable])
+    with server() as peer:
+        result = manager(peer, tmp_path).start(timeout=1)
+        assert result.failure.code == "not_installed"
+        assert not synthetic.launches

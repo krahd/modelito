@@ -77,6 +77,10 @@ _MESSAGES = {
         "No usable installed Ollama executable was found.",
         "Install Ollama explicitly or use an already running endpoint; this operation does not install software.",
     ),
+    "installation_unknown": (
+        "The installed Ollama executable could not be established.",
+        "Inspect the local CLI locations and permissions before retrying; no alternative launch was attempted.",
+    ),
     "existing_process": (
         "A recorded process is still running or its identity is uncertain.",
         "Inspect that process before starting another service; the existing process was preserved.",
@@ -599,14 +603,16 @@ def start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout):
         if ownership.receipt_status in {"invalid", "unknown"} or ownership.process_running is True:
             _raise("existing_process")
         module = _psutil()
-        from .ollama_service import _spawn_ollama_serve, resolve_ollama_command
+        from .ollama_service import _spawn_ollama_serve
 
         _remaining(deadline, token)
-        try:
-            command = str(Path(resolve_ollama_command()).resolve())
-        except (OSError, ValueError):
-            _raise("not_installed")
+        installation = manager.inspect_installation()
         _remaining(deadline, token)
+        if installation.status == "not_found":
+            _raise("not_installed")
+        if installation.status != "candidate_found" or not installation.executable:
+            _raise("installation_unknown")
+        command = installation.executable
         try:
             child = _spawn_ollama_serve(command, bind_target)
         except Exception:
