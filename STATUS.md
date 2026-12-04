@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 01:25
+Last updated: 2026-12-04 01:29
 
 ## Project purpose
 
@@ -21,8 +21,15 @@ test fallbacks.
   total deadlines, per-layer progress and verified terminal inventory. It
   preserves remote-alias metadata and does not equate presence with local
   weights. No local executable, fallback, redirect or automatic retry is used.
-  Installation, readiness/preparation and process ownership remain later slices;
+  Installation and process ownership remain later slices;
   legacy helpers and published consumer defaults remain available.
+
+- [Runtime inspection and preparation](docs/RUNTIME-READINESS.md) separate
+  read-only protocol/model-presence observations from an explicit no-prompt
+  warm-up. Version, inventory and preparation share one deadline and endpoint;
+  known remote aliases and malformed/truncated responses cannot become ready
+  results. Installation, ownership and readiness remain unknown after inspect.
+  No CLI, process, file or preference mutation is implicit.
 
 - Package metadata and public PyPI version: `1.4.9`, including the stream and
   response contract repairs described in Recent changes.
@@ -204,20 +211,19 @@ are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
 
-- Combined typed native chat/generate/streaming and runtime-download candidate
-  (4 December 2026, Python 3.12.16): **943 passed, 1 skipped** with optional
-  OpenAI/HTTP/serving extras; **939 passed, 5 skipped** in the development-only
-  environment. Independent typed/event review: **288 passed**. Ruff, mypy
-  (48 source files), legacy-example and diff checks, sdist/wheel build and
-  twine passed. Tests exercise exact channels, terminal-frame text/usage,
-  UTF-8 framing, blocked reads, consumer pauses, cancellation during cleanup,
-  endpoint/configuration fidelity, capture isolation and third-party disposal.
-  Windows CI exposed three prompt-cancellation failures in the first streaming
-  revision. The repaired transport uses bounded nonblocking waits for explicit
-  cancellation, including headers/body, partial writes, connect and TLS; it
-  preserves exact transmitted bytes without request replay. Ten additional
-  transport regressions pass. Independent verified-TLS/direct/CONNECT probes
-  pass; final Windows results are recorded in the PR.
+- Combined inference, streaming, downloads and readiness candidate
+  (4 December 2026, Python 3.12.16): **1,059 passed, 1 skipped** with optional
+  dependencies; **1,055 passed, 5 skipped** without them. The focused
+  readiness/download/transport gate passed **214** tests, including **116**
+  readiness cases. Ruff and mypy (48 source files) passed. Independent review
+  reproduced and verified the truncated-HTTP-body repair; tests distinguish
+  reachability, protocol validity, inventory presence and actual warm-up.
+- The parent streaming revision passed lint, Python 3.10/3.11/3.12 and Windows
+  CI after repairing prompt cancellation across nonblocking socket operations.
+  Independent verified-TLS/direct/CONNECT and exact partial-write probes pass.
+  The earlier full streaming gate passed 943/1 with extras and 939/5 without;
+  both streaming and readiness sdist/wheel builds and twine checks passed.
+  Readiness remote checks are recorded in its implementation PR.
 - Combined inference/download/streaming consumer gate: **493 BatLLM non-live
   tests passed, 2 live skips** with candidate source; **385 passed, 110 skipped** with
   the actual published 1.4.9 wheel. Both also passed four core-history checks.
@@ -496,7 +502,7 @@ winner table.
 
 ## Next steps
 
-Priority: complete remote verification of typed native streaming/generate (unit 2b), then continue paired inventory/readiness, lifecycle and installation extraction through units 3/5b. The paired typed inference and download candidates have passed local/remote non-live gates; native acceptance and verified public release activation remain open. Validate consumer parity before the relevant release; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
+Priority: complete paired readiness consumer/remote verification, then continue lifecycle/ownership and installation extraction through units 3/5b. Typed native streaming/generate (unit 2b) has passed its local and remote gates. The paired typed inference and download candidates have passed local/remote non-live gates; native acceptance and verified public release activation remain open. Validate consumer parity before the relevant release; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
@@ -555,4 +561,4 @@ Priority: complete remote verification of typed native streaming/generate (unit 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 01:25
+Last updated: 2026-12-04 01:29

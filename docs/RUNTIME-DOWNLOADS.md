@@ -3,8 +3,10 @@
 `modelito.runtime.RuntimeManager` is the initial downloads/inventory slice of
 the [consolidation plan](IMPLEMENTATION-PLAN-2026-12-03.md). It is unreleased;
 ordinary published 1.4.9 consumers retain their existing helpers until the
-verified dependency migration. This module does not install software, launch
-processes, warm models, manage ownership or select an inference provider.
+verified dependency migration. Download and inventory do not install software,
+launch processes, warm models, manage ownership or select an inference provider.
+Read-only inspection and explicit preparation are documented in
+[RUNTIME-READINESS.md](RUNTIME-READINESS.md).
 
 ## Explicit endpoint and application identity
 

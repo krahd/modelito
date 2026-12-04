@@ -1,0 +1,610 @@
+"""Read-only protocol inspection and explicit, bounded native preparation."""
+
+from contextlib import contextmanager
+from dataclasses import FrozenInstanceError
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import threading
+import time
+import traceback
+from types import SimpleNamespace
+from urllib.error import URLError
+
+import pytest
+
+from modelito import runtime
+from modelito.runtime import (
+    CancellationToken,
+    RuntimeCancelledError,
+    RuntimeDownloadError,
+    RuntimeManager,
+    RuntimeOperationError,
+)
+
+
+@pytest.fixture(autouse=True)
+def isolated_native_operations(monkeypatch):
+    monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
+    for name in (
+        "get_ollama_binary",
+        "ollama_installed",
+        "run_ollama_command",
+        "download_model",
+        "start_detached_ollama_serve",
+    ):
+        monkeypatch.setattr(
+            f"modelito.ollama_service.{name}",
+            lambda *a, **kw: pytest.fail(
+                "Implicit CLI, lifecycle or download operation"
+            ),
+        )
+
+
+def _send(handler, value, *, status=200, location=None):
+    body = value if isinstance(value, bytes) else json.dumps(value).encode()
+    handler.send_response(status)
+    handler.send_header("Content-Length", str(len(body)))
+    if location:
+        handler.send_header("Location", location)
+    handler.end_headers()
+    try:
+        handler.wfile.write(body)
+        handler.wfile.flush()
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+
+
+def _stall(handler, peer, *, headers=True):
+    if headers:
+        handler.send_response(200)
+        handler.end_headers()
+        handler.wfile.write(b'{"private-unfinished":')
+        handler.wfile.flush()
+    peer.blocked.set()
+    handler.connection.settimeout(2)
+    try:
+        if handler.connection.recv(1) == b"":
+            peer.disconnected.set()
+    except (ConnectionResetError, ConnectionAbortedError):
+        peer.disconnected.set()
+    except TimeoutError:
+        pass
+
+
+@contextmanager
+def _server(**responses):
+    defaults = {
+        "version": {"version": "0.12.6"},
+        "tags": {"models": [{"name": "tiny:latest", "digest": "manifest", "size": 10}]},
+        "generate": {
+            "model": "tiny:latest",
+            "done": True,
+            "done_reason": "load",
+            "response": "",
+        },
+        "pull": b'{"status":"success"}\n',
+    }
+    defaults.update(responses)
+    peer = SimpleNamespace(
+        requests=[], blocked=threading.Event(), disconnected=threading.Event()
+    )
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def handle_call(self, method):
+            payload = None
+            if method == "POST":
+                payload = json.loads(
+                    self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                )
+            peer.requests.append((method, self.path, payload))
+            selected = self.path.rsplit("/", 1)[-1]
+            if selected not in defaults:
+                _send(self, {}, status=404)
+                return
+            value = defaults[selected]
+            if callable(value):
+                value(self, peer)
+            else:
+                _send(self, value)
+
+        def do_GET(self):
+            self.handle_call("GET")
+
+        def do_POST(self):
+            self.handle_call("POST")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(
+        target=lambda: server.serve_forever(poll_interval=0.01), daemon=True
+    )
+    worker.start()
+    peer.endpoint = f"http://127.0.0.1:{server.server_port}"
+    try:
+        yield peer
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+        assert not worker.is_alive()
+
+
+def _manager(peer, **kwargs):
+    return RuntimeManager(
+        endpoint=peer.endpoint, application_id="readiness-test", **kwargs
+    )
+
+
+def test_inspection_verifies_protocol_without_cli_inventory_or_mutation(tmp_path):
+    with _server() as peer:
+        state_dir = tmp_path / "not-created"
+        manager = _manager(peer, state_dir=state_dir)
+        assert peer.requests == []
+        result = manager.inspect()
+        assert result.reachable is True and result.verified_runtime is True
+        assert result.version == "0.12.6" and result.failure is None
+        assert result.model is None and result.model_present is None
+        assert result.installed_model is None and result.model_ready is None
+        assert result.installed is None and result.ownership == "unknown"
+        assert (
+            result.endpoint == peer.endpoint
+            and result.application_id == "readiness-test"
+        )
+        assert peer.requests == [("GET", "/api/version", None)]
+        assert not state_dir.exists()
+        with pytest.raises(FrozenInstanceError):
+            result.model_ready = True
+
+
+def test_model_presence_is_read_only_and_does_not_establish_readiness():
+    with _server() as peer:
+        result = _manager(peer).inspect("tiny")
+        assert result.model == "tiny" and result.model_present is True
+        assert result.model_ready is None and result.failure is None
+        assert result.installed_model.name == "tiny:latest"
+        assert result.installed_model.digest == "manifest"
+        assert [path for _, path, _ in peer.requests] == ["/api/version", "/api/tags"]
+        assert all(method == "GET" for method, _, _ in peer.requests)
+
+
+@pytest.mark.parametrize(
+    "models,code,present",
+    [
+        ([], "model_missing", False),
+        ([{"name": "other"}], "model_missing", False),
+        ([{"name": "tiny"}, {"name": "tiny:latest"}], "model_ambiguous", True),
+    ],
+)
+def test_missing_or_ambiguous_inventory_never_warms(models, code, present):
+    with _server(tags={"models": models}) as peer:
+        manager = _manager(peer)
+        result = manager.inspect("tiny")
+        assert result.verified_runtime is True and result.model_present is present
+        assert result.model_ready is None and result.installed_model is None
+        assert result.failure.code == code and result.failure.action
+        with pytest.raises(RuntimeOperationError) as caught:
+            manager.prepare("tiny")
+        assert caught.value.code == code
+        assert all(method == "GET" for method, _, _ in peer.requests)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"name": "tiny", "remote_model": "upstream:large"},
+        {"name": "tiny", "remote_host": "https://remote.example"},
+        {
+            "name": "tiny",
+            "remote_model": "upstream:large",
+            "remote_host": "https://remote.example",
+        },
+    ],
+)
+def test_remote_alias_is_reported_but_never_prepared(entry):
+    with _server(tags={"models": [entry]}) as peer:
+        manager = _manager(peer)
+        result = manager.inspect("tiny")
+        assert result.model_present is True and result.model_ready is None
+        assert result.installed_model.remote_model == entry.get("remote_model")
+        assert result.installed_model.remote_host == entry.get("remote_host")
+        with pytest.raises(RuntimeOperationError) as caught:
+            manager.prepare("tiny")
+        assert caught.value.code == "remote_model"
+        assert all(method == "GET" for method, _, _ in peer.requests)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {},
+        [],
+        {"version": None},
+        {"version": ""},
+        {"version": "  "},
+        {"version": 1},
+        {"version": True},
+        b"<html>another server</html>",
+        b'{"version":"0.1","version":"0.2"}',
+    ],
+)
+def test_open_http_listener_without_valid_version_is_not_verified(response):
+    with _server(version=response) as peer:
+        manager = _manager(peer)
+        result = manager.inspect("tiny")
+        assert result.reachable is True and result.verified_runtime is False
+        assert result.version is None and result.model_present is None
+        assert result.model_ready is None and result.failure.code == "protocol"
+        with pytest.raises(RuntimeOperationError):
+            manager.prepare("tiny")
+        assert [path for _, path, _ in peer.requests] == [
+            "/api/version",
+            "/api/version",
+        ]
+
+
+@pytest.mark.parametrize(
+    "error,reachable,code",
+    [
+        (URLError(ConnectionRefusedError("private-connection")), False, "connection"),
+        (TimeoutError("private-timeout"), None, "timeout"),
+    ],
+)
+def test_unknown_and_unreachable_are_distinct_and_content_free(
+    monkeypatch, error, reachable, code
+):
+    def failed(*a, **kw):
+        raise error
+
+    monkeypatch.setattr(runtime, "urlopen", failed)
+    result = RuntimeManager(
+        endpoint="http://remote.example:1234", application_id="app"
+    ).inspect()
+    assert result.reachable is reachable and result.verified_runtime is None
+    assert result.failure.code == code and "private" not in repr(result)
+
+
+def test_connection_loss_after_http_headers_preserves_reachability(monkeypatch):
+    closed = []
+
+    @contextmanager
+    def broken_response(*a, **kw):
+        def read(_limit):
+            raise ConnectionResetError("private-body-reset")
+
+        try:
+            yield SimpleNamespace(status=200, read=read, getheader=lambda _name: None)
+        finally:
+            closed.append(True)
+
+    monkeypatch.setattr(runtime, "urlopen", broken_response)
+    result = RuntimeManager(
+        endpoint="http://remote.example", application_id="app"
+    ).inspect()
+    assert result.reachable is True and result.verified_runtime is None
+    assert result.failure.code == "connection" and closed == [True]
+    assert "private" not in repr(result)
+
+
+def test_failed_inventory_preserves_verified_version_without_inventing_presence():
+    with _server(tags={"models": "private-invalid-inventory"}) as peer:
+        result = _manager(peer).inspect("tiny")
+        assert result.reachable is True and result.verified_runtime is True
+        assert result.version == "0.12.6" and result.model_present is None
+        assert result.model_ready is None and result.failure.code == "protocol"
+        assert "private" not in repr(result)
+
+
+def _truncated_json(handler, peer):
+    values = {
+        "version": {"version": "0.12.6"},
+        "tags": {"models": [{"name": "tiny"}]},
+        "generate": {"model": "tiny", "done": True, "done_reason": "load"},
+    }
+    body = json.dumps(values[handler.path.rsplit("/", 1)[-1]]).encode()
+    handler.send_response(200)
+    handler.send_header("Content-Length", str(len(body) + 100))
+    handler.end_headers()
+    handler.wfile.write(body)
+    handler.wfile.flush()
+
+
+@pytest.mark.parametrize("phase", ["version", "tags", "generate"])
+def test_complete_json_prefix_in_truncated_http_body_never_establishes_readiness(phase):
+    with _server(**{phase: _truncated_json}) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _manager(peer).prepare("tiny")
+        assert caught.value.code == "protocol"
+        assert len(peer.requests) == ["version", "tags", "generate"].index(phase) + 1
+
+
+def test_truncated_version_body_is_reachable_but_unverified():
+    with _server(version=_truncated_json) as peer:
+        result = _manager(peer).inspect()
+        assert result.reachable is True and result.verified_runtime is False
+        assert result.version is None and result.failure.code == "protocol"
+
+
+def test_download_inventory_uses_the_same_complete_body_validation():
+    with _server(tags=_truncated_json) as peer:
+        operation = _manager(peer).download("tiny")
+        with pytest.raises(RuntimeDownloadError) as caught:
+            list(operation)
+        assert caught.value.code == "protocol" and operation.result is None
+        assert [path for _, path, _ in peer.requests] == ["/api/pull", "/api/tags"]
+
+
+@pytest.mark.parametrize("framing", ["connection_close", "chunked"])
+def test_complete_warmup_without_content_length_remains_supported(framing):
+    def response(handler, peer):
+        body = b'{"model":"tiny","done":true,"done_reason":"load"}'
+        handler.send_response(200)
+        if framing == "chunked":
+            handler.send_header("Transfer-Encoding", "chunked")
+            body = f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
+        handler.end_headers()
+        handler.wfile.write(body)
+        handler.wfile.flush()
+
+    with _server(generate=response) as peer:
+        assert _manager(peer).prepare("tiny").ready is True
+        assert len(peer.requests) == 3
+
+
+@pytest.mark.parametrize("length", ["", "-1", "invalid", "1, 2", "999999999"])
+def test_invalid_or_oversized_declared_body_does_not_verify_runtime(length):
+    def response(handler, peer):
+        handler.send_response(200)
+        handler.send_header("Content-Length", length)
+        handler.end_headers()
+
+    with _server(version=response) as peer:
+        result = _manager(peer).inspect(timeout=0.1)
+        assert result.reachable is True and result.verified_runtime is False
+        assert result.failure.code == "protocol"
+
+
+@pytest.mark.parametrize(
+    "warmup",
+    [
+        {"model": "tiny", "done": True},
+        {"model": "tiny:latest", "done": True, "response": ""},
+        {"model": "tiny", "done": True, "done_reason": "load", "response": ""},
+        {"model": "tiny", "done": True, "done_reason": "stop", "response": "warm"},
+    ],
+)
+def test_preparation_preserves_no_prompt_warmup_and_returns_only_verified_evidence(
+    warmup,
+):
+    with _server(generate=warmup) as peer:
+        manager = RuntimeManager(
+            endpoint=peer.endpoint + "/proxy/", application_id="explicit-app"
+        )
+        result = manager.prepare("tiny")
+        assert result.ready is True and result.keep_alive == "30m"
+        assert result.endpoint == peer.endpoint + "/proxy"
+        assert result.model == "tiny" and result.installed_model.name == "tiny:latest"
+        assert result.version == "0.12.6" and result.application_id == "explicit-app"
+        assert not hasattr(result, "raw") and not hasattr(result, "response")
+        assert peer.requests == [
+            ("GET", "/proxy/api/version", None),
+            ("GET", "/proxy/api/tags", None),
+            (
+                "POST",
+                "/proxy/api/generate",
+                {"model": "tiny", "keep_alive": "30m", "stream": False},
+            ),
+        ]
+        assert manager.inspect("tiny").model_ready is None
+        assert [method for method, _, _ in peer.requests].count("POST") == 1
+
+
+@pytest.mark.parametrize(
+    "response,code",
+    [
+        ({}, "unverified"),
+        ({"model": "tiny", "done": False}, "unverified"),
+        ({"model": "tiny", "done": 1}, "unverified"),
+        ({"model": "wrong", "done": True}, "unverified"),
+        ({"done": True}, "unverified"),
+        ({"model": "tiny", "done": True, "response": None}, "protocol"),
+        ({"model": "tiny", "done": True, "response": 42}, "protocol"),
+        ({"model": "tiny", "done": True, "thinking": []}, "protocol"),
+        ({"model": "tiny", "done": True, "message": {"content": "M"}}, "protocol"),
+        ({"model": "tiny", "done": True, "tool_calls": [{}]}, "protocol"),
+        ({"model": "tiny", "done": True, "images": ["private"]}, "protocol"),
+        ({"error": "private-provider-error"}, "provider"),
+        (b'{"model":"tiny","done":true,"response":NaN}', "protocol"),
+        (b'{"model":"tiny","done":false,"done":true}', "protocol"),
+    ],
+)
+def test_unverified_or_malformed_warmup_has_no_success_or_retry(response, code):
+    with _server(generate=response) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _manager(peer).prepare("tiny")
+        assert caught.value.code == code
+        assert "private" not in "".join(traceback.format_exception(caught.value))
+        assert [method for method, _, _ in peer.requests].count("POST") == 1
+        assert len(peer.requests) == 3
+
+
+@pytest.mark.parametrize(
+    "reason", ["length", "unload", "tool_call", "new", "", None, [], 1]
+)
+def test_explicit_unsuccessful_or_unknown_reason_cannot_claim_ready(reason):
+    with _server(
+        generate={"model": "tiny", "done": True, "done_reason": reason}
+    ) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _manager(peer).prepare("tiny")
+        assert caught.value.code == "unverified" and len(peer.requests) == 3
+
+
+@pytest.mark.parametrize("phase", ["version", "tags", "generate"])
+@pytest.mark.parametrize("status", [302, 307, 401, 503])
+def test_http_failure_does_not_redirect_retry_or_switch_endpoint(phase, status):
+    def fail(handler, peer):
+        _send(
+            handler,
+            {"error": "private-provider-body"},
+            status=status,
+            location=peer.endpoint + "/other",
+        )
+
+    with _server(**{phase: fail}) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _manager(peer).prepare("tiny")
+        assert caught.value.code == "http" and caught.value.status_code == status
+        assert "private" not in "".join(traceback.format_exception(caught.value))
+        assert len(peer.requests) == ["version", "tags", "generate"].index(phase) + 1
+        assert all(path != "/other" for _, path, _ in peer.requests)
+
+
+@pytest.mark.parametrize("phase", ["version", "tags", "generate"])
+@pytest.mark.parametrize("headers", [False, True])
+def test_total_deadline_interrupts_every_preparation_phase(phase, headers):
+    with _server(**{phase: lambda h, p: _stall(h, p, headers=headers)}) as peer:
+        started = time.monotonic()
+        with pytest.raises(RuntimeOperationError) as caught:
+            _manager(peer).prepare("tiny", timeout=0.04)
+        assert caught.value.code == "timeout"
+        assert time.monotonic() - started < 0.5
+        assert peer.disconnected.wait(0.5)
+        assert len(peer.requests) == ["version", "tags", "generate"].index(phase) + 1
+
+
+@pytest.mark.parametrize("phase", ["version", "tags"])
+def test_inspection_deadline_returns_unknown_model_and_actionable_failure(phase):
+    with _server(**{phase: _stall}) as peer:
+        result = _manager(peer).inspect("tiny", timeout=0.04)
+        assert result.failure.code == "timeout" and result.failure.action
+        assert result.reachable is True
+        assert result.model_ready is None and result.model_present is None
+        assert result.verified_runtime is (True if phase == "tags" else None)
+        assert peer.disconnected.wait(0.5)
+        assert all(method == "GET" for method, _, _ in peer.requests)
+
+
+def test_timeout_without_response_headers_does_not_claim_reachability():
+    with _server(version=lambda h, p: _stall(h, p, headers=False)) as peer:
+        result = _manager(peer).inspect(timeout=0.04)
+        assert result.reachable is None and result.verified_runtime is None
+        assert result.failure.code == "timeout"
+        assert peer.disconnected.wait(0.5)
+
+
+def test_preparation_uses_one_budget_across_version_inventory_and_warmup():
+    def delayed(handler, peer):
+        time.sleep(0.11)
+        _send(
+            handler,
+            (
+                {"version": "0.12.6"}
+                if handler.path.endswith("version")
+                else {"models": [{"name": "tiny"}]}
+            ),
+        )
+
+    with _server(version=delayed, tags=delayed) as peer:
+        started = time.monotonic()
+        with pytest.raises(RuntimeOperationError) as caught:
+            _manager(peer).prepare("tiny", timeout=0.2)
+        assert caught.value.code == "timeout"
+        assert time.monotonic() - started < 0.6
+        assert [path for _, path, _ in peer.requests] == ["/api/version", "/api/tags"]
+
+
+@pytest.mark.parametrize(
+    "operation,phase",
+    [
+        ("inspect", "version"),
+        ("inspect", "tags"),
+        ("prepare", "version"),
+        ("prepare", "tags"),
+        ("prepare", "generate"),
+    ],
+)
+def test_cancellation_interrupts_active_operation_without_result(operation, phase):
+    token = CancellationToken()
+    results, failures = [], []
+    with _server(**{phase: _stall}) as peer:
+
+        def work():
+            try:
+                results.append(
+                    getattr(_manager(peer), operation)("tiny", cancellation=token)
+                )
+            except Exception as exc:
+                failures.append(exc)
+
+        worker = threading.Thread(target=work)
+        worker.start()
+        assert peer.blocked.wait(1)
+        token.cancel()
+        worker.join(timeout=0.5)
+        assert not worker.is_alive() and results == []
+        assert len(failures) == 1 and isinstance(failures[0], RuntimeCancelledError)
+        assert failures[0].server_cancellation == "unknown"
+        assert peer.disconnected.wait(0.5)
+
+
+@pytest.mark.parametrize("operation", ["inspect", "prepare"])
+def test_cancelled_token_prevents_any_request(operation):
+    token = CancellationToken()
+    token.cancel()
+    with _server() as peer:
+        with pytest.raises(RuntimeCancelledError):
+            getattr(_manager(peer), operation)("tiny", cancellation=token)
+        assert peer.requests == []
+
+
+def test_cancellation_after_terminal_validation_prevents_ready_result(monkeypatch):
+    token = CancellationToken()
+    original = runtime._verify_warmup
+
+    def validated_then_cancelled(native, model):
+        original(native, model)
+        token.cancel()
+
+    monkeypatch.setattr(runtime, "_verify_warmup", validated_then_cancelled)
+    with _server() as peer:
+        with pytest.raises(RuntimeCancelledError):
+            _manager(peer).prepare("tiny", cancellation=token)
+        assert len(peer.requests) == 3
+
+
+@pytest.mark.parametrize("operation", ["inspect", "prepare"])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"timeout": True},
+        {"timeout": 0},
+        {"timeout": -1},
+        {"timeout": "1"},
+        {"timeout": float("nan")},
+        {"timeout": float("inf")},
+        {"timeout": 10**1000},
+        {"cancellation": False},
+        {"cancellation": object()},
+    ],
+)
+def test_invalid_options_fail_before_network(operation, kwargs):
+    with _server() as peer:
+        with pytest.raises(ValueError):
+            getattr(_manager(peer), operation)("tiny", **kwargs)
+        assert peer.requests == []
+
+
+@pytest.mark.parametrize("operation", ["inspect", "prepare"])
+@pytest.mark.parametrize("model", ["", "two words", False, 3])
+def test_invalid_model_fails_before_network(operation, model):
+    with _server() as peer:
+        with pytest.raises(ValueError):
+            getattr(_manager(peer), operation)(model)
+        assert peer.requests == []
+
+
+def test_generic_error_name_preserves_download_compatibility():
+    assert RuntimeOperationError is RuntimeDownloadError
+    assert issubclass(RuntimeCancelledError, RuntimeOperationError)
