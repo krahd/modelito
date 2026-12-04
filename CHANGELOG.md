@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Repair cross-platform explicit HTTP cancellation using bounded nonblocking
+  socket waits, preserving partial writes and TLS/proxy handling without
+  request replay. Legacy calls without a cancellation token retain their
+  transport behaviour.
+
 - Complete strict typed native Ollama generate and `Client.stream_events` with
   closeable event streams, separate answer/reasoning deltas, exact assembly and
   one verified final Response. Total deadlines include inspection, consumer

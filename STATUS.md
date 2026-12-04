@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 01:12
+Last updated: 2026-12-04 01:25
 
 ## Project purpose
 
@@ -205,13 +205,19 @@ are documented in `docs/LOCAL-RUNTIMES.md`.
 ## Current validation
 
 - Combined typed native chat/generate/streaming and runtime-download candidate
-  (4 December 2026, Python 3.12.16): **933 passed, 1 skipped** with optional
-  OpenAI/HTTP/serving extras; **929 passed, 5 skipped** in the development-only
+  (4 December 2026, Python 3.12.16): **943 passed, 1 skipped** with optional
+  OpenAI/HTTP/serving extras; **939 passed, 5 skipped** in the development-only
   environment. Independent typed/event review: **288 passed**. Ruff, mypy
   (48 source files), legacy-example and diff checks, sdist/wheel build and
   twine passed. Tests exercise exact channels, terminal-frame text/usage,
   UTF-8 framing, blocked reads, consumer pauses, cancellation during cleanup,
   endpoint/configuration fidelity, capture isolation and third-party disposal.
+  Windows CI exposed three prompt-cancellation failures in the first streaming
+  revision. The repaired transport uses bounded nonblocking waits for explicit
+  cancellation, including headers/body, partial writes, connect and TLS; it
+  preserves exact transmitted bytes without request replay. Ten additional
+  transport regressions pass. Independent verified-TLS/direct/CONNECT probes
+  pass; final Windows results are recorded in the PR.
 - Combined inference/download/streaming consumer gate: **493 BatLLM non-live
   tests passed, 2 live skips** with candidate source; **385 passed, 110 skipped** with
   the actual published 1.4.9 wheel. Both also passed four core-history checks.
@@ -549,4 +555,4 @@ Priority: complete remote verification of typed native streaming/generate (unit 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 01:12
+Last updated: 2026-12-04 01:25
