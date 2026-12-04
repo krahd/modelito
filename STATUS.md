@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 01:52
+Last updated: 2026-12-04 02:05
 
 ## Project purpose
 
@@ -11,6 +11,8 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+- The [local resource evidence candidate](docs/RESOURCE-ASSESSMENT.md) adds read-only host memory/disk observations, an explicitly scoped conservative comparison and four dated exact-tag Ollama catalogue estimates. No compatibility guarantee, auto-selection, installation, network request or dependency change is introduced. Eighteen isolated focused tests passed on Python 3.13, including an optional system-probe access failure. All six applicable integrated checks passed at `1e29bb91`: Python 3.10–3.12 each 1073 passed / 5 skipped, Windows regressions 628 passed, actual Disk Organiser 27 passed in each of two environments, and lint passed. Documentation build and self-hosted live integration were skipped. Consumer adoption and native evidence remain pending. This independent unit-4 slice does not replace the active lifecycle/installation work.
 
 - The agreed [consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) is tracked in [#27](https://github.com/krahd/modelito/issues/27), with dependent [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). The first paired inference candidate is implemented in source: strict typed native non-streaming Ollama chat and opt-in desktop/research consumption. Modelito owns inference/runtime mechanisms; BatLLM retains game/research policy, consent and UI. The [compatibility inventory](docs/audits/INFERENCE-COMPATIBILITY-2026-12-04.md) records the boundaries. Native acceptance and publication remain open; ordinary BatLLM installations still use published 1.4.9.
 
@@ -586,4 +588,4 @@ Priority: continue lifecycle/ownership and installation extraction through units
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 01:52
+Last updated: 2026-12-04 02:05
