@@ -67,6 +67,10 @@ class _Win32:
         dword_pointer = C.POINTER(W.DWORD)
         self.close = _bind(kernel, "CloseHandle", W.BOOL, W.HANDLE)
         self.free = _bind(kernel, "LocalFree", C.c_void_p, C.c_void_p)
+        self.lock_file = _bind(kernel, "LockFile", W.BOOL,
+                               W.HANDLE, W.DWORD, W.DWORD, W.DWORD, W.DWORD)
+        self.unlock_file = _bind(kernel, "UnlockFile", W.BOOL,
+                                 W.HANDLE, W.DWORD, W.DWORD, W.DWORD, W.DWORD)
         self.process = _bind(kernel, "GetCurrentProcess", W.HANDLE)
         self.thread = _bind(kernel, "GetCurrentThread", W.HANDLE)
         self.file_type = _bind(kernel, "GetFileType", W.DWORD, W.HANDLE)
@@ -341,3 +345,31 @@ def open_windows_private_child(
         yield handle, evidence
     finally:
         _require(api.close(handle), "child_close_failed")
+
+@contextmanager
+def try_windows_private_lock(
+    parent: int, name: str,
+) -> Iterator[WindowsPrivateHandleEvidence]:
+    """Acquire an immediate exclusive byte-range lock on an existing child.
+
+    The dedicated sentinel must have been created separately in a trusted
+    private namespace. Never create, truncate, replace or remove it here.
+    Hold the same parent throughout and use the same sentinel for all
+    participating processes. This does not prove exclusive use of a service
+    or exclude nonparticipants from operating on other files.
+    """
+    with open_windows_private_child(parent, name, directory=False) as (handle, evidence):
+        api = _Win32()
+        # LockFile on our synchronous child handle never waits for a competing
+        # lock; locking a byte beyond EOF is valid and does not extend the file.
+        if not api.lock_file(handle, 0, 0, 1, 0):
+            code = getattr(C, "get_last_error")()
+            raise WindowsPrivateStateError(
+                "lock_busy" if code == 33 else "lock_unavailable"
+            )
+        try:
+            _require(inspect_windows_private_handle(handle, directory=False) == evidence,
+                     "namespace_identity_unknown")
+            yield evidence
+        finally:
+            _require(api.unlock_file(handle, 0, 0, 1, 0), "lock_release_failed")
