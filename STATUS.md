@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-11-30 19:25
+Last updated: 2026-12-03 21:30
 
 ## Project purpose
 
@@ -11,6 +11,8 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+- Agreed consolidation direction (3 December 2026): [implementation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md), tracked in [#27](https://github.com/krahd/modelito/issues/27) with dependent [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Modelito owns reusable model provisioning, lifecycle and strict reasoning-aware inference; BatLLM retains game/research policy, consent and UI. This is a plan, not implemented behaviour. Defer the workshop fork until the local integration and public contract are stable.
 
 - Package metadata and public PyPI version: `1.4.9`, including the stream and
   response contract repairs described in Recent changes.
@@ -457,8 +459,7 @@ winner table.
 
 ## Next steps
 
-Priority: update 1.4.9 consumers and keep application-owned
-workshop/layout/download concerns in BatLLM.
+Priority: execute the [consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md), starting with the pinned consumer/API inventory and compatibility tests (unit 0), then the typed inference contract and native Ollama channel separation. Keep application-owned workshop/layout, consent and research policy in BatLLM; move reusable download, installation and runtime mechanisms to Modelito only after equivalent verified interfaces exist. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
@@ -512,10 +513,9 @@ workshop/layout/download concerns in BatLLM.
 
 - API key storage should not move into a built-in encrypted database in the core
   package.
-- Cloud-provider integrations should remain lightweight shims by default.
-- The core value of the package is provider-agnostic normalisation, optional
-  local tooling, and dependency-light embeddability.
+- Cloud-provider SDKs remain optional and lightweight; legacy shims are not evidence of production readiness. The planned typed strict path must fail explicitly rather than fabricate model output. Preserve legacy compatibility until a reviewed migration.
+- The core value of the package is provider-agnostic access, reusable model provisioning/runtime management, and dependency-light embeddability. Preserve provider-specific semantics and exposed reasoning provenance rather than flattening them away.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-11-30 19:25
+Last updated: 2026-12-03 21:30
