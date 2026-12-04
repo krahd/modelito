@@ -15,6 +15,7 @@ import pytest
 from modelito import runtime
 from modelito.runtime import (
     CancellationToken,
+    RunningModel,
     RuntimeCancelledError,
     RuntimeDownloadError,
     RuntimeManager,
@@ -608,3 +609,76 @@ def test_invalid_model_fails_before_network(operation, model):
 def test_generic_error_name_preserves_download_compatibility():
     assert RuntimeOperationError is RuntimeDownloadError
     assert issubclass(RuntimeCancelledError, RuntimeOperationError)
+
+
+def test_running_inventory_is_distinct_from_installed_and_readiness(tmp_path):
+    entry = {
+        "name": "tiny:latest", "model": "tiny", "digest": "manifest",
+        "size": 120, "size_vram": 0, "context_length": 4096,
+        "expires_at": "2026-12-04T00:00:00Z",
+    }
+    with _server(ps={"models": [entry]}) as peer:
+        manager = _manager(peer, state_dir=tmp_path / "not-created")
+        result = manager.list_running_models()
+        assert result == (RunningModel(
+            "tiny:latest", "manifest", 120, 0, 4096, entry["expires_at"],
+        ),)
+        assert peer.requests == [("GET", "/api/ps", None)]
+        assert not manager.state_dir.exists()
+        with pytest.raises(FrozenInstanceError):
+            result[0].size_bytes = 42
+
+
+def test_running_inventory_preserves_unknown_and_remote_metadata():
+    with _server(ps={"models": [
+        {"model": "tiny"},
+        {"name": "cloud:latest", "remote_model": "remote", "remote_host": "https://example.invalid"},
+    ]}) as peer:
+        result = _manager(peer).list_running_models()
+        assert result == (
+            RunningModel("tiny"),
+            RunningModel("cloud:latest", remote_model="remote", remote_host="https://example.invalid"),
+        )
+
+
+def test_running_inventory_observed_empty_is_not_failure():
+    with _server(ps={"models": []}) as peer:
+        assert _manager(peer).list_running_models() == ()
+
+
+@pytest.mark.parametrize("response", [
+    {},
+    {"models": None},
+    {"models": ["tiny"]},
+    {"models": [{"name": "tiny", "model": "different"}]},
+    {"models": [{"name": "tiny", "size_vram": -1}]},
+    {"models": [{"name": "tiny", "context_length": True}]},
+    {"models": [{"name": "tiny", "expires_at": 42}]},
+    {"models": [{"name": "tiny", "remote_host": "http://user:secret@example.invalid"}]},
+])
+def test_running_inventory_malformed_response_fails_without_partial_results(response):
+    with _server(ps=response) as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _manager(peer).list_running_models()
+        assert caught.value.code == "protocol"
+        assert "secret" not in str(caught.value)
+        assert peer.requests == [("GET", "/api/ps", None)]
+
+
+def test_running_inventory_validates_cancellation_before_request():
+    with _server(ps={"models": []}) as peer:
+        with pytest.raises(ValueError):
+            _manager(peer).list_running_models(cancellation=object())
+        token = CancellationToken()
+        token.cancel()
+        with pytest.raises(RuntimeCancelledError):
+            _manager(peer).list_running_models(cancellation=token)
+        assert peer.requests == []
+
+
+def test_running_inventory_does_not_fall_back_on_http_failure():
+    with _server() as peer:
+        with pytest.raises(RuntimeOperationError) as caught:
+            _manager(peer).list_running_models()
+        assert caught.value.code == "http"
+        assert peer.requests == [("GET", "/api/ps", None)]

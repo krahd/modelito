@@ -39,6 +39,7 @@ __all__ = [
     "DownloadProgress",
     "InstalledModel",
     "PreparedModel",
+    "RunningModel",
     "RuntimeCancelledError",
     "RuntimeDownloadError",
     "RuntimeFailure",
@@ -80,6 +81,20 @@ class InstalledModel:
     name: str
     digest: str | None = None
     size_bytes: int | None = None
+    remote_model: str | None = None
+    remote_host: str | None = None
+
+
+@dataclass(frozen=True)
+class RunningModel:
+    """Provider-reported loaded-model snapshot, not a reservation or readiness guarantee."""
+
+    name: str
+    digest: str | None = None
+    size_bytes: int | None = None
+    size_vram_bytes: int | None = None
+    context_length: int | None = None
+    expires_at: str | None = None
     remote_model: str | None = None
     remote_host: str | None = None
 
@@ -523,6 +538,39 @@ def _map_error(
     return RuntimeDownloadError(
         "Ollama runtime transport failed", code="connection", identity=identity
     )
+
+
+def _inventory_entries(
+    data: dict[str, Any],
+) -> Iterator[tuple[dict[str, Any], InstalledModel]]:
+    """Validate the shared /api/tags and /api/ps entry fields."""
+    entries = data.get("models")
+    if not isinstance(entries, list):
+        raise _protocol("Ollama inventory must contain a models list")
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise _protocol("Ollama model inventory entry must be an object")
+        name = _optional_string(entry, "name")
+        model = _optional_string(entry, "model")
+        if name is None and model is None:
+            raise _protocol("Ollama model inventory entry has no name")
+        if (
+            name is not None
+            and model is not None
+            and _canonical_model(name) != _canonical_model(model)
+        ):
+            raise _protocol("Ollama model inventory names disagree")
+        try:
+            name = _model(name if name is not None else model)
+        except ValueError:
+            raise _protocol("Ollama returned an invalid model name") from None
+        yield entry, InstalledModel(
+            name,
+            _optional_string(entry, "digest"),
+            _optional_bytes(entry, "size"),
+            _optional_string(entry, "remote_model"),
+            _remote_host(entry),
+        )
 
 
 class DownloadOperation(Iterator[DownloadEvent]):
@@ -1030,38 +1078,45 @@ class RuntimeManager:
         data = self._request_object(
             "/api/tags", deadline, cancellation, limit=_MAX_INVENTORY_BYTES
         )
-        entries = data.get("models")
-        if not isinstance(entries, list):
-            raise _protocol("Ollama inventory must contain a models list")
-        result = []
-        for entry in entries:
-            if not isinstance(entry, dict):
-                raise _protocol("Ollama model inventory entry must be an object")
-            name = _optional_string(entry, "name")
-            model = _optional_string(entry, "model")
-            if name is None and model is None:
-                raise _protocol("Ollama model inventory entry has no name")
-            if (
-                name is not None
-                and model is not None
-                and _canonical_model(name) != _canonical_model(model)
-            ):
-                raise _protocol("Ollama model inventory names disagree")
-            try:
-                name = _model(name if name is not None else model)
-            except ValueError:
-                raise _protocol("Ollama returned an invalid model name") from None
-            result.append(
-                InstalledModel(
-                    name,
-                    _optional_string(entry, "digest"),
-                    _optional_bytes(entry, "size"),
-                    _optional_string(entry, "remote_model"),
-                    _remote_host(entry),
-                )
-            )
+        result = tuple(model for _, model in _inventory_entries(data))
         _remaining(deadline, cancellation)
-        return tuple(result)
+        return result
+
+    def list_running_models(
+        self,
+        *,
+        timeout: float = 5.0,
+        cancellation: CancellationToken | None = None,
+    ) -> tuple[RunningModel, ...]:
+        """Read /api/ps once at the selected endpoint; never load or unload.
+
+        A snapshot of loaded models is not an inference-readiness guarantee.
+        Missing counters remain None; expiry is preserved as provider text.
+        Invalid input fails before I/O, and no fallback or retry is used.
+        """
+        deadline = time.monotonic() + _timeout(timeout)
+        token = _cancellation(cancellation)
+        try:
+            data = self._request_object(
+                "/api/ps", deadline, token, limit=_MAX_INVENTORY_BYTES
+            )
+            result = tuple(
+                RunningModel(
+                    model.name,
+                    model.digest,
+                    model.size_bytes,
+                    _optional_bytes(entry, "size_vram"),
+                    _optional_bytes(entry, "context_length"),
+                    _optional_string(entry, "expires_at"),
+                    model.remote_model,
+                    model.remote_host,
+                )
+                for entry, model in _inventory_entries(data)
+            )
+            _remaining(deadline, token)
+            return result
+        except Exception as exc:
+            raise _map_error(exc) from None
 
     def _request_object(
         self,

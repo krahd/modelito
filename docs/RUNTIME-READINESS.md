@@ -135,3 +135,7 @@ Protocol references checked on 4 December 2026:
 [Ollama version](https://docs.ollama.com/api-reference/get-version.md),
 [native generate](https://docs.ollama.com/api/generate), and the upstream
 [load/unload examples](https://github.com/ollama/ollama/blob/main/docs/api.md#load-a-model).
+
+## Running-model inventory
+
+`RuntimeManager.list_running_models(timeout=5.0)` explicitly reads the selected endpoint's [native running-model inventory](https://docs.ollama.com/api/ps). It returns immutable `RunningModel` records with name, reported digest, size, VRAM size, context length, expiry text and remote-alias metadata where present. Missing fields remain unknown, including counters; an empty tuple represents an observed empty inventory. The call shares the existing strict validation, bounded transport and cancellation, and performs no generation or mutation. Malformed entries fail the entire observation. A loaded model is not a reservation, proof of local weights, guarantee of inference readiness, or permission to unload it. Existing inspection and installed inventory semantics are unchanged.

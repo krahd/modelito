@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 03:31
+Last updated: 2026-12-04 04:42
 
 ## Project purpose
 
@@ -11,6 +11,8 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+- A separate read-only running-model inventory candidate (`RuntimeManager.list_running_models`) queries `/api/ps` under the existing deadline/cancellation transport, retaining provider-reported memory counters and expiry separately from installed inventory and readiness. No model mutation or consumer activation is introduced. Focused regression cases are included; CI and native evidence remain pending.
 
 - [Runtime installation evidence candidate](docs/RUNTIME-INSTALLATION.md) separates read-only CLI discovery, explicit version verification and official user-mediated installation/update plans. A candidate or opened installer is not success; remote targets and unsupported platforms are refused. No script, installer, browser or service is started. Native installer execution, signature verification, BatLLM adoption and acceptance remain open. The first reviewed revision passed all six applicable remote checks: Python 3.10–3.12 each 1,209 passed / 5 skipped, Windows regressions 699 passed / 65 skipped, lint and actual Disk Organiser compatibility (27/27 in each environment). The follow-up adds resolved macOS GUI-link rejection and a real synthetic CLI subprocess test; its exact-head verification is tracked in PR #36.
 
@@ -627,4 +629,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 03:17
+Last updated: 2026-12-04 04:42
