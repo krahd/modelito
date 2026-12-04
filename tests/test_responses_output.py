@@ -195,3 +195,20 @@ def test_missing_usage_does_not_become_zero():
     response = parse(body)
     assert response.tokens_in is None
     assert response.tokens_out is None and response.reasoning_tokens is None
+
+
+def test_wrong_envelope_and_missing_identity_are_rejected():
+    for key, value in (("object", "chat.completion"), ("id", None)):
+        body = payload(message())
+        body[key] = value
+        with pytest.raises(ModelitoBadResponseError):
+            parse(body)
+
+
+def test_literal_tags_and_zero_usage_preserved():
+    body = payload(message(text="<think>M</think>"))
+    body["usage"] = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+                     "output_tokens_details": {"reasoning_tokens": 0}}
+    response = parse(body)
+    assert response.text == "<think>M</think>"
+    assert (response.tokens_in, response.tokens_out, response.reasoning_tokens) == (0, 0, 0)

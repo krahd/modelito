@@ -67,6 +67,9 @@ def parse_responses_output(
     if options.capture_continuation:
         raise ModelitoUnsupportedCapabilityError("Responses continuation is not implemented")
     body = _object(payload)
+    if body.get("object") != "response":
+        raise _bad()
+    _text(body.get("id"), nonempty=True)
     native_status = _text(body.get("status"), nonempty=True)
     if native_status == "failed" or body.get("error") is not None:
         raise ModelitoProviderError("Responses API reported a failure")
