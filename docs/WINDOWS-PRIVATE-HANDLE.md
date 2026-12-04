@@ -80,7 +80,13 @@ remain held until context exit. Unicode component lengths use UTF-16 bytes.
 UNC, device/relative paths, traversal, normalisation aliases, junctions and
 missing ancestors fail closed. This does not promise future namespace identity,
 protect against privileged or same-user nonparticipants, or establish process
-ownership. Native tests are pending. The remaining backend must integrate
+ownership. PR #51 passed all six applicable PR checks, including the four
+native root fixtures. The follow-up distinguishes native missing-name evidence
+from all other open failures, retaining the existing error code. Explicit
+`initialize=True` opens or exclusively creates only the final root component
+under the same held parent. A creation collision, sharing violation, broad ACL
+or absent intermediate directory cannot trigger fallback or repair. Native
+verification of this follow-up is pending. The remaining backend must integrate
 the root, lock, read, publication and guarded retirement,
 verify all handles and cleanup, and test actual native process lifecycle.
 A successful ACL observation is not authorisation for any of these operations.
@@ -111,3 +117,5 @@ Receipt-retirement primary reference:
 - https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_disposition_info
 
 Root primary reference: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew
+
+Native status reference: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55
