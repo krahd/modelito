@@ -334,3 +334,38 @@ def test_hosted_error_is_not_retried_by_client(monkeypatch):
         with pytest.raises(ModelitoProviderError, match="429"):
             client.chat(MESSAGES, SETTINGS, options=ChatOptions())
         assert len(requests) == 1
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"strict": False}, {"base_url": "https://example.invalid"}, {"max_retries": 2},
+])
+def test_direct_registry_dispatch_cannot_drop_configuration(monkeypatch, kwargs):
+    from modelito.provider_registry import get_provider
+
+    monkeypatch.setattr(transport, "urlopen", lambda *a, **kw: pytest.fail("network attempted"))
+    provider = get_provider("openai-responses", model=MODEL, api_key=KEY, timeout=2, **kwargs)
+    with pytest.raises(ModelitoConfigurationError):
+        provider.chat_typed(MESSAGES, SETTINGS, options=ChatOptions())
+
+
+@pytest.mark.parametrize("source", ["env", "prefer", "default", "remote"])
+def test_auto_cannot_select_hosted_candidate_from_other_sources(monkeypatch, source):
+    from modelito import Client
+
+    monkeypatch.setattr(Client, "_provider_from_project_profile", lambda *a: None)
+    monkeypatch.setattr(Client, "_is_macos_apple_silicon", lambda: False)
+    monkeypatch.setattr(Client, "_ollama_probe", lambda *a: {"available": False})
+    monkeypatch.delenv("MODELITO_PROVIDER", raising=False)
+    monkeypatch.delenv("MODELITO_REMOTE_PROVIDER", raising=False)
+    monkeypatch.setattr(transport, "urlopen", lambda *a, **kw: pytest.fail("network attempted"))
+    kwargs = {}
+    if source == "env":
+        monkeypatch.setenv("MODELITO_PROVIDER", "openai-responses")
+    elif source == "prefer":
+        kwargs["prefer"] = ["openai-responses"]
+    elif source == "default":
+        kwargs["default_provider"] = "openai-responses"
+    else:
+        monkeypatch.setenv("MODELITO_REMOTE_PROVIDER", "openai-responses")
+    with pytest.raises(ModelitoConfigurationError, match="explicit provider selection"):
+        Client("auto", model=MODEL, api_key=KEY, timeout=2, **kwargs)

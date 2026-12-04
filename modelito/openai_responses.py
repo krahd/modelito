@@ -37,6 +37,12 @@ class OpenAIResponsesProvider:
         self, messages: Iterable[MessageInput], settings: dict[str, Any] | None = None,
         *, options: ChatOptions,
     ) -> Response:
+        # Registry callers may invoke the adapter directly, rather than
+        # through Client's configuration check. Do not drop their intent.
+        if getattr(self, "_modelito_explicit_strict", True) is not True:
+            raise ModelitoConfigurationError("Responses requires strict configuration")
+        if getattr(self, "_modelito_ignored_constructor_kwargs", ()):
+            raise ModelitoConfigurationError("Responses cannot honour unapplied configuration")
         return request_responses(
             messages, model=self.model, api_key=self._api_key,
             timeout=self.timeout, settings=settings, options=options,
