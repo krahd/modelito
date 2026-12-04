@@ -66,6 +66,48 @@ jobs:
       - name: Run package tests (unit + smoke)
         run: pytest -q --ignore=tests/integration tests
 
+  disk-organiser-consumer:
+    name: Actual Disk Organiser compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out the audited consumer
+        uses: actions/checkout@v4
+        with:
+          repository: krahd/disk_organiser
+          ref: 3ede65a0f392f3c41bccaa0f543143f1e176b199
+          path: _consumer_fixture
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create an isolated core development environment
+        run: |
+          python -m venv "$RUNNER_TEMP/consumer-env"
+          "$RUNNER_TEMP/consumer-env/bin/python" -m pip install -e '.[dev]'
+      - name: Verify actual consumer calls without optional requests
+        run: |
+          "$RUNNER_TEMP/consumer-env/bin/python" scripts/check_disk_organiser_compatibility.py \
+            --consumer-checkout "$GITHUB_WORKSPACE/_consumer_fixture" \
+            --expected-sdk-version 1.4.9 \
+            --output-json "$RUNNER_TEMP/disk-consumer-core.json"
+      - name: Verify the existing optional HTTP fallback
+        run: |
+          "$RUNNER_TEMP/consumer-env/bin/python" -m pip install requests
+          "$RUNNER_TEMP/consumer-env/bin/python" scripts/check_disk_organiser_compatibility.py \
+            --consumer-checkout "$GITHUB_WORKSPACE/_consumer_fixture" \
+            --expected-sdk-version 1.4.9 \
+            --output-json "$RUNNER_TEMP/disk-consumer-requests.json"
+      - name: Preserve exact audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: disk-organiser-compatibility
+          path: ${{ runner.temp }}/disk-consumer-*.json
+          if-no-files-found: warn
+
   ollama-windows:
     name: Ollama regressions (Windows)
     runs-on: windows-latest
