@@ -842,3 +842,100 @@ def test_windows_candidate_missing_ancestor_is_not_created(synthetic, tmp_path):
         assert not runtime.state_dir.parent.exists()
         assert peer.requests == [] and synthetic.launches == []
 
+def _candidate_observe(name, runtime, *, cancellation=None):
+    return getattr(lifecycle, "_" + name)(
+        runtime, timeout=3, cancellation=cancellation,
+        directory_context=lifecycle._windows_observation_directory,
+    )
+
+
+@windows_candidate
+@pytest.mark.parametrize("nested", [False, True])
+def test_windows_candidate_observes_absence_without_creating_state(synthetic, tmp_path, nested):
+    with server(active=True) as peer:
+        path = tmp_path / "missing" / "private" if nested else tmp_path / "private"
+        runtime = manager(peer, tmp_path, directory=path)
+        assert runtime.inspect_ownership().failure.code == "unsupported_permissions"
+        ownership = _candidate_observe("inspect_ownership", runtime)
+        assert ownership.receipt_status == "absent" and ownership.failure is None
+        assert peer.requests == []
+        observation = _candidate_observe("inspect_lifecycle", runtime)
+        assert observation.inspection.verified_runtime is True
+        assert observation.ownership.receipt_status == "absent"
+        result = _candidate_observe("stop", runtime)
+        assert result.disposition == "external_left_running"
+        assert peer.active and not path.exists()
+        assert not (tmp_path / "missing").exists()
+        assert synthetic.lookups == 0 and synthetic.launches == []
+
+
+@windows_candidate
+def test_windows_candidate_observes_receipt_without_lock_or_mutation(synthetic, tmp_path, monkeypatch):
+    with server() as peer:
+        runtime = manager(peer, tmp_path)
+        _candidate_refusal(monkeypatch, peer)
+        synthetic.bind(peer)
+        assert _candidate_start(runtime).disposition == "started"
+        before = receipt_path(runtime).read_bytes()
+        lock_path = runtime.state_dir / (lifecycle._key(runtime) + ".lock")
+        lock_path.unlink()
+        count = len(peer.requests)
+        ownership = _candidate_observe("inspect_ownership", runtime)
+        assert ownership.receipt_status == "matched" and ownership.listener_matches is True
+        assert len(peer.requests) == count
+        observation = _candidate_observe("inspect_lifecycle", runtime)
+        assert observation.inspection.verified_runtime is True
+        assert observation.ownership.receipt_status == "matched"
+        result = _candidate_observe("stop", runtime)
+        assert result.disposition == "ownership_unknown"
+        foreign = _candidate_observe("stop", manager(peer, tmp_path, app="other"))
+        assert foreign.disposition == "external_left_running"
+        assert peer.active
+        assert receipt_path(runtime).read_bytes() == before and not lock_path.exists()
+        assert synthetic.children[0].signals == [] and len(synthetic.launches) == 1
+        synthetic.children[0].returncode = 0
+        peer.stop()
+        stale = _candidate_observe("stop", runtime)
+        assert stale.disposition == "already_stopped"
+        assert receipt_path(runtime).read_bytes() == before and not lock_path.exists()
+
+
+@windows_candidate
+def test_windows_candidate_unsafe_root_never_becomes_absence(synthetic, tmp_path):
+    with server(active=True) as peer:
+        root = tmp_path / "not-a-directory"
+        root.write_bytes(b"preserve")
+        runtime = manager(peer, tmp_path, directory=root)
+        ownership = _candidate_observe("inspect_ownership", runtime)
+        assert ownership.receipt_status == "unknown"
+        assert ownership.failure.code == "private_state"
+        observation = _candidate_observe("inspect_lifecycle", runtime)
+        assert observation.inspection.verified_runtime is True
+        assert observation.ownership.failure.code == "private_state"
+        result = _candidate_observe("stop", runtime)
+        assert result.disposition == "failed" and result.failure.code == "private_state"
+        assert root.read_bytes() == b"preserve" and peer.active
+        assert synthetic.launches == []
+
+
+@windows_candidate
+def test_windows_candidate_read_only_open_never_creates_or_initializes(tmp_path):
+    path = tmp_path / "private"
+    for options in ({"create": True}, {"initialize": True}):
+        with pytest.raises(ValueError, match="read_only"):
+            with lifecycle.open_windows_private_root(str(path), read_only=True, **options):
+                pytest.fail("unexpected root")
+    assert not path.exists()
+
+
+@windows_candidate
+def test_windows_candidate_observation_cancellation_does_not_create_state(tmp_path):
+    runtime = RuntimeManager(endpoint="http://127.0.0.1:11434", application_id="test",
+                             state_dir=tmp_path / "absent")
+    token = CancellationToken()
+    token.cancel()
+    for name in ("inspect_ownership", "inspect_lifecycle"):
+        with pytest.raises(RuntimeCancelledError):
+            _candidate_observe(name, runtime, cancellation=token)
+    assert _candidate_observe("stop", runtime, cancellation=token).disposition == "cancelled"
+    assert not runtime.state_dir.exists()

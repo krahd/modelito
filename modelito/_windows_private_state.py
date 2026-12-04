@@ -671,6 +671,7 @@ def _drive_root(api: _Win32, drive: str) -> int:
 @contextmanager
 def open_windows_private_root(
     path: str, *, create: bool = False, initialize: bool = False,
+    read_only: bool = False,
 ) -> Iterator[tuple[int, WindowsPrivateHandleEvidence]]:
     """Hold a verified private directory reached without reparse traversal.
 
@@ -683,7 +684,9 @@ def open_windows_private_root(
     handle contract. Explicit initialize=True opens the final component first
     and creates it only after a native missing-name observation under the same
     held parent. A concurrent creation collision fails closed; it is not
-    retried. No path-based fallback, ACL repair or cleanup of a failed
+    retried. Read-only acquisition requests no write access on the final
+    directory and cannot create or initialise it. No path-based fallback,
+    ACL repair or cleanup of a failed
     creation. The returned handle is valid inside the context only.
 
     This pins a namespace for the operation; it does not establish exclusive
@@ -696,6 +699,10 @@ def open_windows_private_root(
         raise ValueError("create must be a boolean")
     if type(initialize) is not bool:
         raise ValueError("initialize must be a boolean")
+    if type(read_only) is not bool:
+        raise ValueError("read_only must be a boolean")
+    if read_only and (create or initialize):
+        raise ValueError("read_only cannot create or initialize")
     if create and initialize:
         raise ValueError("create and initialize are mutually exclusive")
     if os.name != "nt":
@@ -717,11 +724,14 @@ def open_windows_private_root(
                      "namespace_identity_unknown")
             ancestors.append((parent, observed))
         # No DELETE access permits separate participating directory handles
-        # while retaining no-delete sharing. The final handle can create files.
+        # while retaining no-delete sharing. Only the mutating path needs
+        # final-directory write access; observation only needs list/traverse,
+        # attributes, READ_CONTROL and SYNCHRONIZE.
+        access = 0x001200A9 if read_only else 0x001201BF
         if not create:
             try:
                 handle = _relative_open(api, parent, parts[-1], directory=True,
-                                        create=False, descriptor=None, access=0x001201BF)
+                                        create=False, descriptor=None, access=access)
             except WindowsPrivateObjectAbsent:
                 if not initialize:
                     raise

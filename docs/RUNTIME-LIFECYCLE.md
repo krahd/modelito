@@ -36,6 +36,13 @@ synthetic process identities and a loopback response, not a real Ollama child.
 Public Windows start/inspect/stop remain gated; native process/GUI acceptance,
 OS-call timing, read-only observation and stale-receipt replacement remain open.
 
+A separate internal Windows observation candidate opens the existing root with
+read-only directory access, never initialises state or acquires a lock, and
+uses the same ownership, direct lifecycle inspection and conservative stop
+assessment paths. Only a native missing-name observation is treated as absence;
+unsafe or unknown state remains a failure. Stop assessment never signals a
+process or retires a receipt. The public Windows capability gate is unchanged.
+
 ## Explicit construction
 
 ```python
