@@ -182,7 +182,11 @@ using that same directory coordinate creation through an OS advisory lock.
 Files are opened without following symlinks; private ownership, permissions,
 regular-file type and link count are checked. Receipt replacement is atomic,
 uses a unique private temporary file, and verifies the directory identity.
-The complete record must satisfy the reader's schema and 64 KiB bound before
+Failed POSIX publication only attempts temporary cleanup after exclusive creation,
+while the descriptor remains held and the observed private name matches its
+identity. A collision or changed name is preserved; this does not exclude
+same-user nonparticipants racing namespace operations. The complete record
+must satisfy the reader's schema and 64 KiB bound before
 publication, so a successful start cannot publish an unreadable receipt.
 Locks retain their inode after release. Separate state directories do not
 coordinate with each other; process/socket validation still prevents a losing
