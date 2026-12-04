@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 02:05
+Last updated: 2026-12-04 02:19
 
 ## Project purpose
 
@@ -23,7 +23,7 @@ test fallbacks.
   total deadlines, per-layer progress and verified terminal inventory. It
   preserves remote-alias metadata and does not equate presence with local
   weights. No local executable, fallback, redirect or automatic retry is used.
-  Installation and process ownership remain later slices;
+  Installation remains a later slice;
   legacy helpers and published consumer defaults remain available.
 
 - [Runtime inspection and preparation](docs/RUNTIME-READINESS.md) separate
@@ -32,6 +32,22 @@ test fallbacks.
   known remote aliases and malformed/truncated responses cannot become ready
   results. Installation, ownership and readiness remain unknown after inspect.
   No CLI, process, file or preference mutation is implicit.
+
+- The [local lifecycle candidate](docs/RUNTIME-LIFECYCLE.md) adds explicit
+  start/attach, direct read-only protocol/provenance inspection and conservative
+  stop assessment.
+  Local process creation uses verified private POSIX state, frozen loopback
+  destinations, exact child/listener attribution and separate bounded cleanup.
+  Receipts never establish exclusive use; established services are preserved.
+  Windows returns an explicit private-state capability limitation until ACL
+  support is implemented and natively verified. This is an opt-in source
+  candidate, not a complete portable lifecycle release.
+
+- Typed inference, downloads, native generate/streaming, readiness and the
+  actual-consumer audit are integrated on canonical `main` through PRs #29–33.
+  Their verified source trees and acceptance limits are preserved. The paired
+  BatLLM integration is recorded in its own tracker; no public release or
+  consumer dependency activation has occurred.
 
 - Package metadata and public PyPI version: `1.4.9`, including the stream and
   response contract repairs described in Recent changes.
@@ -221,6 +237,18 @@ are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
 
+- Combined lifecycle/resource candidate (4 December 2026, including merged
+  resource-assessment PR #34): **1,185 passed, 1 skipped**
+  with optional dependencies; **1,181 passed, 5 skipped** in core/dev. All
+  **108 lifecycle cases** passed, as did the actual Disk Organiser audit's
+  **27 cases in each environment**. Independent review reproduced and verified
+  repairs for context-release cleanup, unreadable receipt publication and
+  direct lifecycle inspection that cannot accept ambient-proxy readiness.
+  Cancellation remains observable even during a failed ownership check.
+  Repository Ruff, mypy (50 source files), docs checks, sdist/wheel builds and
+  twine passed. Windows-specific CI includes capability/transport regressions;
+  private POSIX receipt cases remain explicitly skipped there. Remote results
+  for this lifecycle revision belong to its implementation PR.
 - Actual Disk Organiser compatibility: **27 passed, no skips** on each of
   actual installed 1.4.3, actual installed 1.4.9, candidate with optional
   dependencies, and candidate core/dev. The 20 SDK integration cases and
@@ -374,6 +402,12 @@ Historical release/audit evidence below is retained with its original scope.
 
 ## Recent changes
 
+- Added explicit local process lifecycle with truthful provenance and preserved
+  established services. Share existing binary lookup, detached spawn and HTTP
+  transport; validate receipt identities/size before publication and perform
+  exact-child cleanup once even when context release fails. No implicit model
+  warm-up, installation, download or application preference change occurs.
+
 - Added an actual-consumer compatibility command and pinned Disk Organiser
   CI fixture. Characterised legacy 1.4.3 weaknesses and existing application
   fallback/dispatch behaviour, while verifying candidate parity with published
@@ -499,7 +533,8 @@ Historical release/audit evidence below is retained with its original scope.
   from automated checks and is tracked in BatLLM's own `STATUS.md`.
 - Complete native acceptance and release validation of the opt-in typed
   inference, streaming, downloads and readiness candidates. Continue paired
-  lifecycle/ownership and installation work. The actual Disk Organiser audit
+  lifecycle consumer and installation work, plus private Windows ACL capability
+  before portable lifecycle activation. The actual Disk Organiser audit
   provides bounded consumer evidence; default dispatch and administration
   targeting still need a separately scoped consumer repair. Keep the legacy
   `summarize()` contract and published dependency pins unchanged until release.
@@ -529,7 +564,7 @@ winner table.
 
 ## Next steps
 
-Priority: continue lifecycle/ownership and installation extraction through units 3/5b. Typed native streaming/generate (unit 2b) and the paired inference, downloads and readiness candidates have passed their local and remote non-live gates. Actual Disk Organiser parity is characterised on the supported SDK call boundary, with its existing consumer defects kept explicit. Native acceptance and verified public release activation remain open; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
+Priority: verify paired lifecycle consumption and remote checks, then continue explicit installation/detection and private Windows ACL capability through units 3/5b. Typed native streaming/generate (unit 2b), inference, downloads, readiness and actual Disk Organiser SDK parity have passed their applicable local/remote gates and upstream integration. Existing consumer defects, native acceptance and verified public release activation remain open; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
@@ -588,4 +623,4 @@ Priority: continue lifecycle/ownership and installation extraction through units
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 02:05
+Last updated: 2026-12-04 02:19

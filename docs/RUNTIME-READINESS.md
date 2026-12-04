@@ -4,6 +4,9 @@
 model warm-up. This unreleased candidate extends the
 [download and inventory surface](RUNTIME-DOWNLOADS.md). Published 1.4.9 consumers
 retain their established helpers until the verified dependency migration.
+Explicit local start/attach and receipt inspection are documented separately in
+[RUNTIME-LIFECYCLE.md](RUNTIME-LIFECYCLE.md); they are never implicit in inspection
+or model preparation.
 
 ## Read-only inspection
 
