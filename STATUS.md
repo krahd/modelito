@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 05:50
+Last updated: 2026-12-04 06:43
 
 ## Project purpose
 
@@ -11,6 +11,8 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+- Internal [Responses output contract candidate](docs/RESPONSES-OUTPUT-CANDIDATE.md) implements bounded unit-8 payload mapping and deterministic regression fixtures. No hosted transport, advertised capability, credential use, paid inference or provider default change. CI pending; Windows ACL and local native acceptance remain open.
 
 - Explicit shared-storage deletion candidate verifies the confirmed installed tag/digest, refuses running targets and aliases, and requires native acknowledgement plus observed installed-tag absence. No automatic unload or retry; native and consumer acceptance remain open. Candidate CI pending.
 
@@ -633,4 +635,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 05:50
+Last updated: 2026-12-04 06:43
