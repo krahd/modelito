@@ -279,7 +279,8 @@ def _private_descriptor(api: _Win32) -> Iterator[C.c_void_p]:
 
 
 def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
-                   create: bool, descriptor: C.c_void_p | None) -> int:
+                   create: bool, descriptor: C.c_void_p | None,
+                   access: int = 0x001F01FF) -> int:
     ntdll = getattr(C, "WinDLL")("ntdll", use_last_error=True)
     nt_create = _bind(
         ntdll, "NtCreateFile", W.LONG, C.POINTER(C.c_void_p), W.ULONG,
@@ -300,7 +301,7 @@ def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
     # Synchronous handle, read/write sharing only (no delete sharing).
     flags = 0x00200020 | (0x00000001 if directory else 0x00000040)
     disposition = 2 if create else 1
-    status = nt_create(C.byref(handle), 0x001F01FF, C.byref(attributes),
+    status = nt_create(C.byref(handle), access, C.byref(attributes),
                        C.byref(io_status), None, 0x80, 3, disposition,
                        flags, None, 0)
     value = handle.value
@@ -325,6 +326,15 @@ def open_windows_private_child(
     post-create verification may leave an empty object; never delete an
     unverified target as compensation.
     """
+    with _open_private_child(parent, name, directory=directory, create=create,
+                             access=0x001F01FF) as child:
+        yield child
+
+
+@contextmanager
+def _open_private_child(
+    parent: int, name: str, *, directory: bool, create: bool, access: int,
+) -> Iterator[tuple[int, WindowsPrivateHandleEvidence]]:
     _child_name(name)
     if type(directory) is not bool or type(create) is not bool:
         raise ValueError("directory and create must be booleans")
@@ -333,10 +343,10 @@ def open_windows_private_child(
     if create:
         with _private_descriptor(api) as descriptor:
             handle = _relative_open(api, parent, name, directory=directory,
-                                    create=True, descriptor=descriptor)
+                                    create=True, descriptor=descriptor, access=access)
     else:
         handle = _relative_open(api, parent, name, directory=directory,
-                                create=False, descriptor=None)
+                                create=False, descriptor=None, access=access)
     try:
         evidence = inspect_windows_private_handle(handle, directory=directory)
         after = inspect_windows_private_handle(parent, directory=True)
@@ -358,7 +368,11 @@ def try_windows_private_lock(
     participating processes. This does not prove exclusive use of a service
     or exclude nonparticipants from operating on other files.
     """
-    with open_windows_private_child(parent, name, directory=False) as (handle, evidence):
+    # FILE_GENERIC_READ | FILE_GENERIC_WRITE, without DELETE. Full access
+    # includes DELETE and is incompatible with another no-delete-share handle.
+    # Keep no-delete sharing, so the sentinel cannot be replaced while held.
+    with _open_private_child(parent, name, directory=False, create=False,
+                             access=0x0012019F) as (handle, evidence):
         api = _Win32()
         # LockFile on our synchronous child handle never waits for a competing
         # lock; locking a byte beyond EOF is valid and does not extend the file.

@@ -75,7 +75,8 @@ def native():
     )
     free = bind(kernel, "LocalFree", C.c_void_p, C.c_void_p)
 
-    def fixture(path, *, directory=False, dacl=None, unprotect=False, full_access=False):
+    def fixture(path, *, directory=False, dacl=None, unprotect=False, full_access=False,
+                shared_directory=False):
         descriptor = C.c_void_p()
         if dacl is None:
             dacl = f"P(A;;FA;;;{sid_text})"
@@ -87,6 +88,10 @@ def native():
                 assert create_dir(str(path), C.byref(attributes))
                 access = (0x001F01FF if full_access else
                           0x00020080 | (0x00040000 if unprotect else 0))
+                if shared_directory:
+                    # Read/write/traverse and descriptor evidence, without DELETE,
+                    # permit a second no-delete-share directory handle.
+                    access = 0x001201BF
                 handle = create_file(str(path), access, 3, None, 3,
                                      0x02200000, None)
             else:
@@ -351,7 +356,7 @@ def test_native_private_lock_rejects_missing_and_nonprivate_sentinel(native, tmp
 def test_native_private_lock_excludes_another_process(native, tmp_path):
     _, fixture, close = native
     parent_path = tmp_path / "parent"
-    parent = fixture(parent_path, directory=True, full_access=True)
+    parent = fixture(parent_path, directory=True, shared_directory=True)
     # This opens a disposable fixture by path, not a production trusted-root
     # implementation. The child gets its own process token and file handles.
     script = """
@@ -366,8 +371,8 @@ open_file.restype = W.HANDLE
 close = kernel.CloseHandle
 close.argtypes = [W.HANDLE]
 close.restype = W.BOOL
-handle = open_file(sys.argv[1], 0x001F01FF, 3, None, 3, 0x02200000, None)
-assert handle and handle != C.c_void_p(-1).value
+handle = open_file(sys.argv[1], 0x001201BF, 3, None, 3, 0x02200000, None)
+assert handle and handle != C.c_void_p(-1).value, C.get_last_error()
 try:
     try:
         with try_windows_private_lock(handle, "lock"):

@@ -30,7 +30,9 @@ on byte zero of an existing dedicated private sentinel, including an empty
 file. It opens the sentinel relative to the verified parent, rechecks the
 object after acquisition, and unlocks and closes on context exit, including
 exceptions. Contention is explicit; no lock file is created, truncated,
-replaced or removed. All participants must use the same persistent sentinel.
+replaced or removed. All participants must use the same persistent sentinel. Lock handles request
+read/write access without DELETE and do not share deletion, allowing concurrent
+opens without permitting replacement of the held sentinel.
 This is not exclusive service ownership or protection against mapped-file
 access or nonparticipants. Native fixtures test competing handles and a
 separate process, exception cleanup and unsafe/missing sentinels.
