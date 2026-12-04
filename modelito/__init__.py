@@ -24,10 +24,12 @@ from .embeddings import Embedder, StubEmbeddingProvider, embed_texts
 from .exceptions import (
     LLMProviderError,
     ModelitoBadResponseError,
+    ModelitoConfigurationError,
     ModelitoConnectionError,
     ModelitoModelNotFoundError,
     ModelitoProviderError,
     ModelitoTimeoutError,
+    ModelitoUnsupportedCapabilityError,
 )
 from .gemini import GeminiProvider
 from .grok import GrokProvider
@@ -45,7 +47,19 @@ from .local_runtime import (
     normalize_local_profile,
     select_local_runtime,
 )
-from .messages import Message, Messages, Response, flatten_message_inputs
+from .messages import (
+    AnswerDelta,
+    AnswerPart,
+    ChatEvent,
+    ChatFinished,
+    ChatOptions,
+    Message,
+    Messages,
+    ReasoningDelta,
+    ReasoningPart,
+    Response,
+    flatten_message_inputs,
+)
 from .model_metadata import (
     ModelMetadata,
     get_model_info,
@@ -117,7 +131,9 @@ from .provider import (
     OpenAIMessageDict,
     Provider,
     RawChatProvider,
+    TypedChatProvider,
 )
+from .provider_registry import get_provider_capabilities
 from .timeout import estimate_remote_timeout, estimate_remote_timeout_details
 from .tokenizer import count_tokens
 from .vllm_mlx import VLLMMLXProvider
@@ -146,6 +162,8 @@ __all__ = [
     "Provider",
     "EmbeddingProvider",
     "ChatProvider",
+    "TypedChatProvider",
+    "get_provider_capabilities",
     "RawChatProvider",
     "MessageInput",
     "OpenAIMessageDict",
@@ -172,6 +190,13 @@ __all__ = [
     "StubEmbeddingProvider",
     "embed_texts",
     "Message",
+    "ChatOptions",
+    "ChatEvent",
+    "AnswerDelta",
+    "ReasoningDelta",
+    "ChatFinished",
+    "AnswerPart",
+    "ReasoningPart",
     "Messages",
     "Response",
     "flatten_message_inputs",
@@ -187,6 +212,8 @@ __all__ = [
     "ModelitoConnectionError",
     "ModelitoTimeoutError",
     "ModelitoBadResponseError",
+    "ModelitoConfigurationError",
+    "ModelitoUnsupportedCapabilityError",
     "ModelitoProviderError",
     "ModelitoModelNotFoundError",
     "OpenAICompatibleHTTPProvider",

@@ -1563,8 +1563,15 @@ def json_post(
     payload: Dict[str, Any],
     timeout: float = 60.0,
     policy: Optional[TransportPolicy] = None,
+    *,
+    follow_redirects: bool = True,
+    strict_json: bool = False,
 ) -> Dict[str, Any]:
-    """POST JSON payload with timeout + retry/backoff support."""
+    """POST JSON with deadline/retry policy and opt-in strict protocol parsing.
+
+    Existing callers retain redirect and JSON parsing behaviour. Strict typed
+    callers refuse redirects and reject duplicate keys/non-finite JSON numbers.
+    """
 
     merged_policy = policy or TransportPolicy(timeout=timeout)
 
@@ -1575,8 +1582,24 @@ def json_post(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urlopen(request, timeout=merged_policy.timeout) as response:
+        transport_options = {} if follow_redirects else {"follow_redirects": False}
+        with urlopen(request, timeout=merged_policy.timeout, **transport_options) as response:
             body = response.read().decode("utf-8")
+        if strict_json and body:
+            def unique_object(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError("Duplicate JSON key")
+                    result[key] = value
+                return result
+
+            def invalid_constant(value):
+                raise ValueError("Non-finite JSON number")
+
+            return json.loads(
+                body, object_pairs_hook=unique_object, parse_constant=invalid_constant
+            )
         return json.loads(body) if body else {}
 
     try:

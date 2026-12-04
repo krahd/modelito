@@ -9,8 +9,10 @@ import socket
 import ssl
 import threading
 import time
+from typing import Callable
 from urllib.request import (
     HTTPHandler,
+    HTTPRedirectHandler,
     HTTPSHandler,
     ProxyHandler,
     build_opener,
@@ -25,9 +27,64 @@ _TLS_CONTEXT = ssl.create_default_context()
 _TLS_CONTEXT.set_alpn_protocols(["http/1.1"])
 
 
+class HTTPCallCancelled(InterruptedError):
+    """The client stopped waiting; server-side cancellation is unconfirmed."""
+
+
+class CancellationToken:
+    """Thread-safe, cooperative cancellation without a polling thread.
+
+    Cancellation closes registered transports. It does not establish whether a
+    server received a request or stopped processing it.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cancelled = False
+        self._callbacks: set[Callable[[], None]] = set()
+
+    @property
+    def cancelled(self) -> bool:
+        with self._lock:
+            return self._cancelled
+
+    def cancel(self) -> None:
+        with self._lock:
+            if self._cancelled:
+                return
+            self._cancelled = True
+            callbacks = tuple(self._callbacks)
+            self._callbacks.clear()
+        for callback in callbacks:
+            callback()
+
+    def _register(self, callback: Callable[[], None]) -> Callable[[], None]:
+        with self._lock:
+            cancelled = self._cancelled
+            if not cancelled:
+                self._callbacks.add(callback)
+        if cancelled:
+            callback()
+
+        def unregister():
+            with self._lock:
+                self._callbacks.discard(callback)
+
+        return unregister
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 @contextmanager
-def urlopen(url, timeout=60.0):
-    """Open one request; shut down its sockets when the total budget expires."""
+def urlopen(url, timeout=60.0, *, cancellation=None, follow_redirects=True):
+    """Open one request with a total deadline and optional cancellation.
+
+    Existing callers retain urllib's redirect behaviour. Strict callers can
+    refuse redirects to preserve the explicitly selected endpoint.
+    """
     timeout = float(timeout)
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be finite and positive")
@@ -36,16 +93,26 @@ def urlopen(url, timeout=60.0):
     lock = threading.Lock()
     sockets = []
 
-    def expire():
+    def interrupt(*, timed_out=False):
         with lock:
-            expired.set()
+            if timed_out:
+                expired.set()
             for sock in sockets:
                 try:
                     sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
+                # Closing also prevents a not-yet-connected socket from being
+                # connected after cancellation raced with its registration.
+                if not timed_out:
+                    sock.close()
+
+    def expire():
+        interrupt(timed_out=True)
 
     def remaining():
+        if cancellation is not None and cancellation.cancelled:
+            raise HTTPCallCancelled("HTTP request cancelled by the client")
         budget = deadline - time.monotonic()
         if expired.is_set() or budget <= 0:
             raise TimeoutError("HTTP request deadline exceeded")
@@ -60,17 +127,32 @@ def urlopen(url, timeout=60.0):
         except ValueError:
             resolved = queue.Queue(maxsize=1)
 
+            def publish(value):
+                try:
+                    resolved.put_nowait(value)
+                except queue.Full:
+                    pass
+
             def resolve():
                 try:
-                    resolved.put(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM))
+                    publish(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM))
                 except Exception as exc:
-                    resolved.put(exc)
+                    publish(exc)
 
+            unregister_dns = (
+                cancellation._register(
+                    lambda: publish(HTTPCallCancelled("HTTP DNS wait cancelled"))
+                )
+                if cancellation is not None
+                else lambda: None
+            )
             threading.Thread(target=resolve, daemon=True).start()
             try:
                 addresses = resolved.get(timeout=remaining())
             except queue.Empty as exc:
                 raise TimeoutError("HTTP DNS deadline exceeded") from exc
+            finally:
+                unregister_dns()
             if isinstance(addresses, Exception):
                 raise addresses
         else:
@@ -84,7 +166,7 @@ def urlopen(url, timeout=60.0):
             with lock:
                 sockets.append(sock)
             try:
-                sock.settimeout(budget)
+                sock.settimeout(min(budget, remaining()))
                 if source_address:
                     sock.bind(source_address)
                 sock.connect(target)
@@ -131,18 +213,25 @@ def urlopen(url, timeout=60.0):
 
     timer = threading.Timer(timeout, expire)
     timer.daemon = True
+    unregister = (
+        cancellation._register(interrupt) if cancellation is not None else lambda: None
+    )
     timer.start()
     try:
-        with build_opener(
-            ProxyHandler(_PROXIES), HTTP(), HTTPS(context=_TLS_CONTEXT)
-        ).open(url, timeout=timeout) as response:
+        remaining()
+        handlers = [ProxyHandler(_PROXIES), HTTP(), HTTPS(context=_TLS_CONTEXT)]
+        if not follow_redirects:
+            handlers.append(_NoRedirect())
+        with build_opener(*handlers).open(url, timeout=timeout) as response:
             yield response
-            if expired.is_set() or time.monotonic() >= deadline:
-                raise TimeoutError("HTTP request deadline exceeded")
+            remaining()
     except Exception as exc:
+        if cancellation is not None and cancellation.cancelled:
+            raise HTTPCallCancelled("HTTP request cancelled by the client") from exc
         if expired.is_set() or time.monotonic() >= deadline:
             raise TimeoutError("HTTP request deadline exceeded") from exc
         raise
     finally:
+        unregister()
         timer.cancel()
         timer.join()

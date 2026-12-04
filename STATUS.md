@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-03 23:47
+Last updated: 2026-12-04 00:33
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-- Agreed consolidation direction (3 December 2026): [implementation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md), tracked in [#27](https://github.com/krahd/modelito/issues/27) with dependent [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Modelito owns reusable model provisioning, lifecycle and strict reasoning-aware inference; BatLLM retains game/research policy, consent and UI. The accepted first milestone is typed native non-streaming Ollama inference consumed by BatLLM (units 0/1/2a/5a), before runtime/catalogue expansion. Preserve strict request fidelity, existing game attempt/history policies and unchanged v2/v3 exports; richer persisted diagnostics require separate versioning and retention. This is a plan, not implemented behaviour. Defer the workshop fork until the local integration and public contract are stable; cloud expansion is an independent later step.
+- The agreed [consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) is tracked in [#27](https://github.com/krahd/modelito/issues/27), with dependent [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). The first paired inference candidate is implemented in source: strict typed native non-streaming Ollama chat and opt-in desktop/research consumption. Modelito owns inference/runtime mechanisms; BatLLM retains game/research policy, consent and UI. The [compatibility inventory](docs/audits/INFERENCE-COMPATIBILITY-2026-12-04.md) records the boundaries. Native acceptance and publication remain open; ordinary BatLLM installations still use published 1.4.9.
+
+- [Typed chat](docs/TYPED-CHAT.md) is explicitly selected with `ChatOptions` on the existing `Client.chat`. It preserves exact answer text, separately captured native thinking, completion/model/usage metadata, strict text-only inputs and one generation attempt. Unsupported capabilities/configuration fail explicitly; raw and reasoning capture default off. Existing positional Response fields and legacy APIs remain compatible. Frozen event data types are defined, but typed streaming/generate, hosted typed adapters and typed recording/replay are not advertised yet.
 
 - Package metadata and public PyPI version: `1.4.9`, including the stream and
   response contract repairs described in Recent changes.
@@ -193,6 +195,18 @@ Local runtime policy, benchmark usage, capability caveats, and upstream sources
 are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
+
+- Typed synchronous candidate (4 December 2026, Python 3.12.16): **742 passed,
+  1 skipped** with the installed OpenAI/HTTP/serving extras, and **738 passed,
+  5 skipped** in a fresh development environment without optional runtime SDKs.
+  Ruff, mypy (45 source files), distribution build and twine checks passed.
+  Loopback tests verify native field separation, completion/identity, exact
+  input, configured token limits, one-attempt deadlines, redirect refusal,
+  malformed JSON and capture isolation. The Windows CI test selection now
+  includes these contract/transport regressions. No local Ollama executable or
+  reachable local server is available in this environment; no live inference,
+  download, installation, tag or publication was performed. Candidate source
+  retains version 1.4.9, so revision/origin distinguishes it from the public wheel.
 
 - Follow-up consumer/stream audit (30 November 2026): fresh Python 3.12
   development environment with OpenAI, FastAPI and httpx; **557 passed, 1
@@ -430,9 +444,10 @@ Historical release/audit evidence below is retained with its original scope.
   in-stream errors now raise; strict `OpenAIProvider` no longer echoes prompts.
   Native cross-platform/install-level application acceptance remains distinct
   from automated checks and is tracked in BatLLM's own `STATUS.md`.
-- Optional, separate API work: expose Ollama's reasoning channel and response
-  metadata (for BatLLM research observability) without changing the text-only
-  `summarize()` contract.
+- Complete native acceptance and consumer/release validation of the opt-in
+  typed synchronous candidate; then deliver typed generate/streaming and the
+  paired downloads-first runtime migration. Keep the legacy text-only
+  `summarize()` contract and published dependency pins unchanged until release.
 - Set the `OLLAMA_MODEL` repository variable for the self-hosted Ollama
   integration workflow; the test now fails explicitly when it is missing.
 
@@ -459,7 +474,7 @@ winner table.
 
 ## Next steps
 
-Priority: execute the [consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md), starting with the pinned consumer/API inventory and compatibility tests (unit 0), then the paired typed native Ollama-to-BatLLM inference milestone (1/2a/5a). Next consolidate downloads first, then inventory/readiness, lifecycle and installation, removing each verified BatLLM implementation through paired units 3/5b. Complete streaming/consumer parity before the relevant release; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep application-owned workshop/layout, consent and research policy in BatLLM; move reusable download, installation and runtime mechanisms to Modelito only after equivalent verified interfaces exist. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
+Priority: finish remote verification and native acceptance of the paired typed Ollama inference candidate (units 0/1/2a/5a), then consolidate downloads, inventory/readiness, lifecycle and installation through paired units 3/5b. Continue typed streaming/generate and consumer parity before the relevant release; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
@@ -518,4 +533,4 @@ Priority: execute the [consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.m
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-03 23:47
+Last updated: 2026-12-04 00:33

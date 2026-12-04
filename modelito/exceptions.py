@@ -44,3 +44,11 @@ class ModelitoModelNotFoundError(LLMProviderError):
     """Raised when the requested model is not found on the provider."""
 
     pass
+
+
+class ModelitoConfigurationError(LLMProviderError, ValueError):
+    """Raised before inference when an explicit request cannot be honoured."""
+
+
+class ModelitoUnsupportedCapabilityError(ModelitoConfigurationError):
+    """Raised when a provider has not implemented a requested typed surface."""

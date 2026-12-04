@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Add opt-in strict typed native Ollama chat on the existing `Client.chat`,
+  preserving exact answer text and exposing separately captured thinking,
+  completion, model and usage metadata. New capture options and event value
+  types preserve legacy calls and the original Response positional fields.
+- Validate typed request fidelity and explicit capabilities before generation;
+  reject silently dropped configuration, malformed responses and ambiguous
+  JSON. Native typed calls retain one generation attempt, a total deadline,
+  configured token limits and the selected endpoint without redirects.
+- Document the paired BatLLM candidate and API/consumer compatibility inventory.
+  Typed streaming/generate and recording remain subsequent work; no release
+  pin or ordinary consumer default changes in this candidate.
+
 - Preserve explicit first `error` events in non-strict raw Ollama and
   OpenAI-compatible streams instead of returning fabricated fallback output.
   Pre-response transport failures retain the opt-in fallback.
