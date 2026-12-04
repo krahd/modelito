@@ -4,6 +4,11 @@ Review date: 4 December 2026. Scope: the first paired synchronous inference
 candidate, units 0/1/2a/5a of the
 [accepted implementation plan](../IMPLEMENTATION-PLAN-2026-12-03.md).
 
+This pinned inventory records the first synchronous milestone. The subsequent
+unit-2b generate/event-stream contract is maintained in
+[TYPED-CHAT.md](../TYPED-CHAT.md); the original scope and verification below
+remain historical evidence for the first milestone.
+
 This inventory covers inspected sources in the two project repositories. It
 does not claim to discover every downstream user of the public package.
 Candidate changes were reviewed against these pinned planning baselines:

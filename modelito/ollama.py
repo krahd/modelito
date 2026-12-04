@@ -15,10 +15,12 @@ import time
 import uuid
 import warnings
 from copy import deepcopy
-from typing import Any, Iterable, List, NoReturn, Optional
+from typing import Any, Callable, Iterable, Iterator, List, NoReturn, Optional
 from urllib.parse import urlsplit
 from urllib.request import Request
-from ._http_deadline import urlopen
+from ._http_deadline import CancellationToken, HTTPCallCancelled, urlopen
+from ._strict_json import loads as strict_json_loads
+from .chat_stream import ChatEventStream
 
 from .exceptions import (
     ModelitoBadResponseError,
@@ -30,8 +32,12 @@ from .exceptions import (
 )
 from ._sse import iter_raw_stream_events, validate_raw_completion
 from .messages import (
+    AnswerDelta,
     AnswerPart,
+    ChatEvent,
+    ChatFinished,
     ChatOptions,
+    ReasoningDelta,
     ReasoningPart,
     Response,
     ResponseStatus,
@@ -157,6 +163,8 @@ class OllamaProvider:
     """
 
     supports_typed_chat = True
+    supports_typed_generate = True
+    supports_typed_stream = True
 
     def __init__(
         self,
@@ -197,13 +205,75 @@ class OllamaProvider:
         *,
         options: ChatOptions,
     ) -> Response:
-        """Return native answer/declared thinking without legacy fallbacks.
+        """Return one strict native chat/generate response without fallbacks."""
+        path, payload, timeout = self._prepare_typed_request(messages, settings, options)
+        url = endpoint_url(self.host, self.port, path)
+        show_url = endpoint_url(self.host, self.port, "/api/show")
+        deadline = time.monotonic() + timeout
 
-        This initial typed route accepts nonempty text-only chat histories.
-        Capture never changes thinking computation. An explicit ``think``
-        control is checked against read-only model metadata when available;
-        absent metadata is recorded as unknown, not claimed as support.
+        def remaining() -> float:
+            budget = deadline - time.monotonic()
+            if budget <= 0:
+                raise ModelitoTimeoutError("Ollama request deadline exceeded")
+            return budget
+
+        control: dict[str, Any] = {}
+        if "think" in payload:
+            control = self._typed_thinking_control(
+                payload["think"], remaining(), model=payload["model"], url=show_url
+            )
+        native = self._typed_post(path, payload, remaining(), url=url)
+        result = self._typed_native_response(
+            native, options, control, endpoint=path, requested_model=payload["model"]
+        )
+        validate_typed_response(result, options)
+        remaining()
+        return result
+
+    def stream_typed(
+        self,
+        messages: Iterable[MessageInput],
+        settings: Optional[dict[str, Any]] = None,
+        *,
+        options: ChatOptions,
+    ) -> ChatEventStream:
+        """Prepare a single lazy native event stream with explicit cleanup.
+
+        Validation is eager. The total deadline starts on first iteration and
+        includes pauses between consumer reads. Empty histories select native
+        generate, never a flattened chat history or a synchronous fallback.
         """
+        path, payload, timeout = self._prepare_typed_request(
+            messages, settings, options, stream=True
+        )
+        url = endpoint_url(self.host, self.port, path)
+        show_url = endpoint_url(self.host, self.port, "/api/show")
+        cancellation = CancellationToken()
+        deadline: Optional[float] = None
+
+        def remaining() -> float:
+            nonlocal deadline
+            if deadline is None:
+                deadline = time.monotonic() + timeout
+            budget = deadline - time.monotonic()
+            if budget <= 0:
+                raise ModelitoTimeoutError("Ollama request deadline exceeded")
+            return budget
+
+        def check_deadline() -> None:
+            if deadline is not None:
+                remaining()
+
+        return ChatEventStream(
+            self._typed_events(path, url, show_url, payload, options, remaining, cancellation),
+            options=options,
+            close=cancellation.cancel,
+            deadline_check=check_deadline,
+        )
+
+    def _prepare_typed_request(
+        self, messages, settings, options, *, stream=False
+    ) -> tuple[str, dict[str, Any], float]:
         if not isinstance(options, ChatOptions):
             raise ModelitoConfigurationError("options must be ChatOptions")
         if self._typed_strict is not True:
@@ -218,26 +288,9 @@ class OllamaProvider:
             raise ModelitoConfigurationError("Typed Ollama chat requires an explicit model")
         self._validate_typed_endpoint()
         history = validate_chat_messages(messages)
-        if not history:
-            raise ModelitoUnsupportedCapabilityError(
-                "Empty-history typed generation is not implemented; use legacy generate"
-            )
-        payload, timeout = self._typed_chat_payload(history, settings)
-        deadline = time.monotonic() + timeout
-
-        def remaining() -> float:
-            budget = deadline - time.monotonic()
-            if budget <= 0:
-                raise ModelitoTimeoutError("Ollama request deadline exceeded")
-            return budget
-
-        control: dict[str, Any] = {}
-        if "think" in payload:
-            control = self._typed_thinking_control(payload["think"], remaining())
-        native = self._typed_post("/api/chat", payload, remaining())
-        result = self._typed_chat_response(native, options, control)
-        remaining()
-        return validate_typed_response(result, options)
+        path = "/api/chat" if history else "/api/generate"
+        payload, timeout = self._typed_payload(history, settings, stream=stream)
+        return path, payload, timeout
 
     def _validate_typed_endpoint(self) -> None:
         # The legacy URL helper omits credentials/query/fragment and normalises
@@ -255,6 +308,7 @@ class OllamaProvider:
                 parsed.scheme in {"http", "https"} and parsed.hostname
                 and parsed.username is None and parsed.password is None
                 and not parsed.query and not parsed.fragment
+                and not parsed.netloc.endswith(":")
                 and (parsed.port is None or 1 <= parsed.port <= 65535)
             )
         except ValueError:
@@ -262,17 +316,22 @@ class OllamaProvider:
         if not valid:
             raise ModelitoConfigurationError("Invalid typed Ollama endpoint")
 
-    def _typed_chat_payload(
-        self, history: list[dict[str, str]], settings: Optional[dict[str, Any]]
+    def _typed_payload(
+        self, history: list[dict[str, str]], settings: Optional[dict[str, Any]],
+        *, stream: bool = False,
     ) -> tuple[dict[str, Any], float]:
         if settings is not None and not isinstance(settings, dict):
             raise ModelitoConfigurationError("settings must be a dictionary")
         settings = deepcopy(settings or {})
-        allowed = (_OLLAMA_CHAT_TOP_LEVEL_SETTINGS - {"tools"}) | _OLLAMA_GENERATION_OPTIONS
+        top_level = (
+            _OLLAMA_CHAT_TOP_LEVEL_SETTINGS - {"tools"} if history
+            else (_OLLAMA_GENERATE_TOP_LEVEL_SETTINGS - {"images"}) | {"prompt"}
+        )
+        allowed = top_level | _OLLAMA_GENERATION_OPTIONS
         if set(settings) - allowed - {"options", "timeout", "stream", "max_tokens"}:
             raise ModelitoConfigurationError("Unsupported native Ollama chat setting")
-        if "stream" in settings and settings["stream"] is not False:
-            raise ModelitoConfigurationError("Typed chat is non-streaming")
+        if "stream" in settings and settings["stream"] is not stream:
+            raise ModelitoConfigurationError("stream setting conflicts with the selected typed route")
         value = settings.get("timeout", self._typed_timeout)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ModelitoConfigurationError("timeout must be a finite positive number")
@@ -328,10 +387,12 @@ class OllamaProvider:
                     valid = False
             if not valid:
                 raise ModelitoConfigurationError("Invalid native Ollama generation option")
-        payload: dict[str, Any] = {
-            "model": self.model, "messages": history, "stream": False,
-        }
-        for name in _OLLAMA_CHAT_TOP_LEVEL_SETTINGS - {"tools"}:
+        payload: dict[str, Any] = {"model": self.model, "stream": stream}
+        if history:
+            payload["messages"] = history
+        else:
+            payload["prompt"] = ""
+        for name in top_level:
             if name in settings:
                 payload[name] = settings[name]
         if "think" in payload and not (
@@ -354,6 +415,11 @@ class OllamaProvider:
             type(payload["top_logprobs"]) is not int or payload["top_logprobs"] < 0
         ):
             raise ModelitoConfigurationError("top_logprobs must be a nonnegative integer")
+        for name in ("prompt", "suffix", "system"):
+            if name in payload and not isinstance(payload[name], str):
+                raise ModelitoConfigurationError("Native generate text settings must be strings")
+        if "raw" in payload and type(payload["raw"]) is not bool:
+            raise ModelitoConfigurationError("Native raw generation setting must be a boolean")
         if native_options:
             payload["options"] = native_options
         try:
@@ -362,33 +428,49 @@ class OllamaProvider:
             raise ModelitoConfigurationError("Typed request must contain finite JSON data") from None
         return payload, timeout
 
-    def _typed_post(self, path: str, payload: dict[str, Any], timeout: float) -> Any:
+    def _typed_post(
+        self, path: str, payload: dict[str, Any], timeout: float, *,
+        url: Optional[str] = None, cancellation: Optional[CancellationToken] = None,
+    ) -> Any:
         """One bounded request; error messages do not echo provider/user content."""
         try:
+            extra = {"cancellation": cancellation} if cancellation is not None else {}
             return json_post(
-                endpoint_url(self.host, self.port, path), payload, timeout=timeout,
+                url or endpoint_url(self.host, self.port, path), payload, timeout=timeout,
                 policy=TransportPolicy(timeout=timeout, max_attempts=1),
                 follow_redirects=False, strict_json=True,
+                **extra,
             )
         except Exception as exc:
-            from urllib.error import HTTPError
+            if cancellation is not None and cancellation.cancelled:
+                raise HTTPCallCancelled("Ollama request cancelled by client") from None
+            self._raise_typed_transport_error(exc)
 
-            cause = exc.__cause__ or exc
-            if isinstance(cause, HTTPError):
-                cause.close()
-            try:
-                self._raise_request_error(exc)
-            except ModelitoTimeoutError:
-                raise ModelitoTimeoutError("Ollama request deadline exceeded") from None
-            except ModelitoConnectionError:
-                raise ModelitoConnectionError("Ollama endpoint is unreachable") from None
-            except ModelitoBadResponseError:
-                raise ModelitoBadResponseError("Ollama returned invalid JSON") from None
-            except ModelitoProviderError:
-                raise ModelitoProviderError("Ollama request failed") from None
+    def _raise_typed_transport_error(self, exc: Exception) -> NoReturn:
+        from urllib.error import HTTPError
 
-    def _typed_thinking_control(self, requested: Any, timeout: float) -> dict[str, Any]:
-        native = self._typed_post("/api/show", {"model": self.model}, timeout)
+        cause = exc.__cause__ or exc
+        if isinstance(cause, HTTPError):
+            cause.close()
+        try:
+            self._raise_request_error(exc)
+        except ModelitoTimeoutError:
+            raise ModelitoTimeoutError("Ollama request deadline exceeded") from None
+        except ModelitoConnectionError:
+            raise ModelitoConnectionError("Ollama endpoint is unreachable") from None
+        except ModelitoBadResponseError:
+            raise ModelitoBadResponseError("Ollama returned invalid JSON") from None
+        except ModelitoProviderError:
+            raise ModelitoProviderError("Ollama request failed") from None
+
+    def _typed_thinking_control(
+        self, requested: Any, timeout: float, *, model: Optional[str] = None,
+        url: Optional[str] = None, cancellation: Optional[CancellationToken] = None,
+    ) -> dict[str, Any]:
+        native = self._typed_post(
+            "/api/show", {"model": self.model if model is None else model}, timeout,
+            url=url, cancellation=cancellation,
+        )
         if not isinstance(native, dict) or "error" in native:
             raise ModelitoBadResponseError("Ollama model inspection failed")
         evidence: dict[str, Any] = {"requested": requested, "capability": "unknown"}
@@ -412,33 +494,64 @@ class OllamaProvider:
         # Omitted/default controls and effective computation are not inferred.
         return evidence
 
-    def _typed_chat_response(
-        self, native: Any, options: ChatOptions, control: dict[str, Any]
-    ) -> Response:
+    def _typed_fields(
+        self, native: Any, endpoint: str, requested_model: str, *,
+        terminal: bool = False, allow_metadata: bool = False,
+    ) -> tuple[dict[str, Any], str, str, list[dict[str, Any]]]:
         if not isinstance(native, dict):
             raise ModelitoBadResponseError("Ollama returned a non-object response")
         if "error" in native:
             raise ModelitoProviderError("Ollama reported a provider error")
-        if native.get("done") is not True:
+        if terminal and native.get("done") is not True:
             raise ModelitoBadResponseError("Ollama response has no verified terminal completion")
-        self._validate_response_model(native)
-        message = native.get("message")
-        if not isinstance(message, dict):
-            raise ModelitoBadResponseError("Ollama returned no assistant message")
-        if message.get("role", "assistant") != "assistant":
-            raise ModelitoBadResponseError("Ollama returned an unexpected message role")
-        text = message.get("content", "")
-        thinking = message.get("thinking", "")
+        if type(native.get("done")) is not bool:
+            raise ModelitoBadResponseError("Ollama returned an invalid done flag")
+        self._validate_response_model(native, expected_model=requested_model)
+        if "choices" in native or "candidates" in native:
+            raise ModelitoBadResponseError("Native Ollama response contains unsupported alternatives")
+        if endpoint == "/api/chat":
+            if {"response", "thinking", "tool_calls", "images"} & native.keys():
+                raise ModelitoBadResponseError("Ollama returned fields from another native route")
+            carrier = native.get("message")
+            if carrier is None and "message" not in native and allow_metadata:
+                carrier = {}
+            if not isinstance(carrier, dict):
+                raise ModelitoBadResponseError("Ollama returned no assistant message")
+            if carrier.get("role", "assistant") != "assistant":
+                raise ModelitoBadResponseError("Ollama returned an unexpected message role")
+            text = carrier.get("content", "")
+        else:
+            if "message" in native or "tool_calls" in native or "images" in native:
+                raise ModelitoBadResponseError("Native generate returned unsupported channels")
+            carrier = native
+            text = carrier.get("response", "")
+        thinking = carrier.get("thinking", "")
         if not isinstance(text, str) or not isinstance(thinking, str):
             raise ModelitoBadResponseError("Ollama answer and thinking must be strings")
-        tools = message.get("tool_calls", [])
+        tools = carrier.get("tool_calls", [])
         if not isinstance(tools, list) or any(not isinstance(x, dict) for x in tools):
             raise ModelitoBadResponseError("Ollama returned invalid tool-call blocks")
-        if message.get("images"):
+        if carrier.get("images"):
             raise ModelitoBadResponseError("Typed chat does not support image outputs")
         reason = native.get("done_reason")
         if reason is not None and not isinstance(reason, str):
             raise ModelitoBadResponseError("Ollama returned an invalid completion reason")
+        if not native["done"] and reason not in (None, ""):
+            raise ModelitoBadResponseError("Ollama reported a completion reason before done")
+        for key in ("prompt_eval_count", "eval_count"):
+            count = native.get(key)
+            if count is not None and (type(count) is not int or count < 0):
+                raise ModelitoBadResponseError("Ollama returned invalid usage counts")
+        return carrier, text, thinking, tools
+
+    def _typed_native_response(
+        self, native: Any, options: ChatOptions, control: dict[str, Any], *,
+        endpoint: str, requested_model: str, raw_payload: Any = None,
+    ) -> Response:
+        _, text, thinking, tools = self._typed_fields(
+            native, endpoint, requested_model, terminal=True
+        )
+        reason = native.get("done_reason")
         status: ResponseStatus
         if reason == "length":
             status = "incomplete"
@@ -448,32 +561,113 @@ class OllamaProvider:
             status = "completed" if text else "no_answer"
         else:
             status = "unknown"
-        counts = []
-        for key in ("prompt_eval_count", "eval_count"):
-            count = native.get(key)
-            if count is not None and (type(count) is not int or count < 0):
-                raise ModelitoBadResponseError("Ollama returned invalid usage counts")
-            counts.append(count)
         parts = (
             (ReasoningPart(kind="trace", text=thinking),)
             if options.capture_reasoning and thinking else ()
         )
         return Response(
             text=text,
-            raw=deepcopy(native) if options.capture_raw else None,
+            raw=deepcopy(native if raw_payload is None else raw_payload) if options.capture_raw else None,
             model=native["model"],
             finish_reason=reason,
-            tokens_in=counts[0], tokens_out=counts[1],
+            tokens_in=native.get("prompt_eval_count"), tokens_out=native.get("eval_count"),
             answer_parts=(AnswerPart(text),) if text else (),
             reasoning_parts=parts,
             reasoning_status=(
                 "available" if parts else "not_returned"
             ) if options.capture_reasoning else "not_requested",
             status=status,
-            provider="ollama", api_family="ollama-chat", requested_model=self.model,
-            adapter_version="ollama-native-chat-v1",
+            provider="ollama",
+            api_family="ollama-chat" if endpoint == "/api/chat" else "ollama-generate",
+            requested_model=requested_model,
+            adapter_version=(
+                "ollama-native-chat-v1" if endpoint == "/api/chat"
+                else "ollama-native-generate-v1"
+            ),
             provider_metadata={"thinking_control": control} if control else {},
         )
+
+    def _typed_events(
+        self, path: str, url: str, show_url: str, payload: dict[str, Any],
+        options: ChatOptions, remaining: Callable[[], float], cancellation: CancellationToken,
+    ) -> Iterator[ChatEvent]:
+        remaining()  # Start the total budget on first iteration, not construction.
+        sequence = 0
+        answers: list[str] = []
+        reasoning: list[str] = []
+        tools: list[dict[str, Any]] = []
+        raw: list[dict[str, Any]] = []
+        control: dict[str, Any] = {}
+        try:
+            if "think" in payload:
+                control = self._typed_thinking_control(
+                    payload["think"], remaining(), model=payload["model"],
+                    url=show_url, cancellation=cancellation,
+                )
+            request = Request(
+                url, data=_json.dumps(payload, allow_nan=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST",
+            )
+            with urlopen(
+                request, timeout=remaining(), cancellation=cancellation, follow_redirects=False,
+            ) as transport:
+                while True:
+                    remaining()
+                    line = transport.readline()
+                    if not line:
+                        raise ModelitoBadResponseError("Ollama stream ended before done")
+                    if not line.strip():
+                        continue
+                    native = strict_json_loads(line.decode("utf-8"))
+                    carrier, text, thinking, native_tools = self._typed_fields(
+                        native, path, payload["model"], allow_metadata=True
+                    )
+                    if options.capture_raw:
+                        raw.append(deepcopy(native))
+                    tools.extend(native_tools)
+                    answer_key = "content" if path == "/api/chat" else "response"
+                    # JSON object field order is observed wire order, not a claim
+                    # about the causal order of the model's internal processes.
+                    for key in carrier:
+                        remaining()
+                        if key == answer_key and text:
+                            answers.append(text)
+                            yield AnswerDelta(sequence, text)
+                            sequence += 1
+                        elif key == "thinking" and thinking and options.capture_reasoning:
+                            reasoning.append(thinking)
+                            yield ReasoningDelta(sequence, thinking, "trace")
+                            sequence += 1
+                    if native["done"]:
+                        terminal = dict(native)
+                        if path == "/api/chat":
+                            terminal["message"] = {
+                                "role": "assistant", "content": "".join(answers),
+                                "thinking": "".join(reasoning), "tool_calls": tools,
+                            }
+                        else:
+                            terminal["response"] = "".join(answers)
+                            terminal["thinking"] = "".join(reasoning)
+                        response = self._typed_native_response(
+                            terminal, options, control, endpoint=path,
+                            requested_model=payload["model"], raw_payload=raw,
+                        )
+                        validate_typed_response(response, options)
+                        remaining()
+                        break
+            # A consumer receives finished only after the transport context and
+            # deadline timer have closed. A last-frame delta alone is provisional.
+            remaining()
+            if cancellation.cancelled:
+                raise HTTPCallCancelled("Ollama stream cancelled by client")
+            yield ChatFinished(sequence, response)
+        except (
+            ModelitoBadResponseError, ModelitoConfigurationError, ModelitoProviderError,
+            ModelitoTimeoutError, HTTPCallCancelled,
+        ):
+            raise
+        except Exception as exc:
+            self._raise_typed_transport_error(exc)
 
     def list_models(self) -> List[str]:
         """Return installed models from this provider's explicit endpoint."""
@@ -527,14 +721,17 @@ class OllamaProvider:
         )
         return _timeout(value)
 
-    def _validate_response_model(self, response: dict[str, Any]) -> None:
+    def _validate_response_model(
+        self, response: dict[str, Any], *, expected_model: Optional[str] = None
+    ) -> None:
         # Ollama expands an omitted tag to :latest. No other alias is inferred.
         def canonical(name: str) -> str:
             return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
 
+        expected = self.model if expected_model is None else expected_model
         actual = response.get("model")
-        if self.model and (
-            not isinstance(actual, str) or canonical(actual) != canonical(self.model)
+        if expected and (
+            not isinstance(actual, str) or canonical(actual) != canonical(expected)
         ):
             raise ModelitoBadResponseError(
                 "Ollama response model does not match requested model"

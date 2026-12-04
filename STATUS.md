@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 00:55
+Last updated: 2026-12-04 01:12
 
 ## Project purpose
 
@@ -14,7 +14,7 @@ test fallbacks.
 
 - The agreed [consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) is tracked in [#27](https://github.com/krahd/modelito/issues/27), with dependent [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). The first paired inference candidate is implemented in source: strict typed native non-streaming Ollama chat and opt-in desktop/research consumption. Modelito owns inference/runtime mechanisms; BatLLM retains game/research policy, consent and UI. The [compatibility inventory](docs/audits/INFERENCE-COMPATIBILITY-2026-12-04.md) records the boundaries. Native acceptance and publication remain open; ordinary BatLLM installations still use published 1.4.9.
 
-- [Typed chat](docs/TYPED-CHAT.md) is explicitly selected with `ChatOptions` on the existing `Client.chat`. It preserves exact answer text, separately captured native thinking, completion/model/usage metadata, strict text-only inputs and one generation attempt. Unsupported capabilities/configuration fail explicitly; raw and reasoning capture default off. Existing positional Response fields and legacy APIs remain compatible. Frozen event data types are defined, but typed streaming/generate, hosted typed adapters and typed recording/replay are not advertised yet.
+- [Typed native inference](docs/TYPED-CHAT.md) is explicitly selected with `ChatOptions` on the existing `Client.chat`, or through `Client.stream_events`. Native chat and empty-history generate preserve exact answer text, separately captured thinking, completion/model/usage, strict inputs and one generation attempt. The context-managed event stream emits provisional channel deltas and one verified final Response; cancellation, protocol/cleanup failure or an expired total deadline cannot publish a result. Raw and reasoning capture default off. Legacy calls/Response fields remain compatible. Hosted typed adapters and typed recording/replay remain unsupported.
 
 - The initial [runtime download candidate](docs/RUNTIME-DOWNLOADS.md) provides
   endpoint-bound inventory and native Ollama downloads with active cancellation,
@@ -204,28 +204,25 @@ are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
 
-- Downloads paired with the inference candidate (4 December 2026): **826 passed,
-  1 skipped** in the full Modelito non-integration suite, including **88** focused
-  runtime/transport tests. Ruff and mypy (46 files) passed. Combined BatLLM
-  inference/download source passed **493 non-live tests, 2 live skips** with
-  the candidate and **385 passed, 110 skipped** with the actual published 1.4.9
-  wheel; each also passed four core-history checks. Independent review verified
-  stalled reads, active cancellation, confirmed-target races, malformed endpoint
-  rejection, remote aliases and stale UI callbacks. No real model download or
-  native GUI test was performed. Default BatLLM A4 and actual legacy removal
-  remain open until the verified release migration.
-
-- Typed synchronous candidate (4 December 2026, Python 3.12.16): **742 passed,
-  1 skipped** with the installed OpenAI/HTTP/serving extras, and **738 passed,
-  5 skipped** in a fresh development environment without optional runtime SDKs.
-  Ruff, mypy (45 source files), distribution build and twine checks passed.
-  Loopback tests verify native field separation, completion/identity, exact
-  input, configured token limits, one-attempt deadlines, redirect refusal,
-  malformed JSON and capture isolation. The Windows CI test selection now
-  includes these contract/transport regressions. No local Ollama executable or
-  reachable local server is available in this environment; no live inference,
-  download, installation, tag or publication was performed. Candidate source
-  retains version 1.4.9, so revision/origin distinguishes it from the public wheel.
+- Combined typed native chat/generate/streaming and runtime-download candidate
+  (4 December 2026, Python 3.12.16): **933 passed, 1 skipped** with optional
+  OpenAI/HTTP/serving extras; **929 passed, 5 skipped** in the development-only
+  environment. Independent typed/event review: **288 passed**. Ruff, mypy
+  (48 source files), legacy-example and diff checks, sdist/wheel build and
+  twine passed. Tests exercise exact channels, terminal-frame text/usage,
+  UTF-8 framing, blocked reads, consumer pauses, cancellation during cleanup,
+  endpoint/configuration fidelity, capture isolation and third-party disposal.
+- Combined inference/download/streaming consumer gate: **493 BatLLM non-live
+  tests passed, 2 live skips** with candidate source; **385 passed, 110 skipped** with
+  the actual published 1.4.9 wheel. Both also passed four core-history checks.
+  The matching inference/download PRs passed their applicable remote CI,
+  including candidate consumer checks on Linux/macOS/Windows. Streaming's
+  remote gate is recorded in its implementation PR.
+- No local Ollama executable or reachable daemon is available here. No live
+  inference, real download, native GUI, installer, tag or publication was run.
+  Candidate source retains package version 1.4.9; source revision/origin must
+  distinguish it from the public wheel. Default BatLLM A4 and actual legacy
+  removal remain open until verified release activation.
 
 - Follow-up consumer/stream audit (30 November 2026): fresh Python 3.12
   development environment with OpenAI, FastAPI and httpx; **557 passed, 1
@@ -493,7 +490,7 @@ winner table.
 
 ## Next steps
 
-Priority: finish remote verification and native acceptance of the paired typed Ollama inference candidate (units 0/1/2a/5a), then consolidate downloads, inventory/readiness, lifecycle and installation through paired units 3/5b. Continue typed streaming/generate and consumer parity before the relevant release; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
+Priority: complete remote verification of typed native streaming/generate (unit 2b), then continue paired inventory/readiness, lifecycle and installation extraction through units 3/5b. The paired typed inference and download candidates have passed local/remote non-live gates; native acceptance and verified public release activation remain open. Validate consumer parity before the relevant release; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
@@ -552,4 +549,4 @@ Priority: finish remote verification and native acceptance of the paired typed O
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 00:55
+Last updated: 2026-12-04 01:12

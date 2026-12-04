@@ -23,7 +23,9 @@ from .provider_registry import (
     list_embedders,
     list_providers,
     supports_typed_chat,
+    supports_typed_stream,
 )
+from .chat_stream import ChatEventStream
 from .provider import MessageInput, Provider
 from .messages import (
     ChatOptions,
@@ -31,7 +33,11 @@ from .messages import (
     validate_chat_messages,
     validate_typed_response,
 )
-from .exceptions import ModelitoConfigurationError, ModelitoUnsupportedCapabilityError
+from .exceptions import (
+    ModelitoBadResponseError,
+    ModelitoConfigurationError,
+    ModelitoUnsupportedCapabilityError,
+)
 from .model_metadata import get_model_metadata
 from .normalization import normalize_metadata
 from .probes import probe_ollama_status, probe_omlx_status
@@ -379,26 +385,7 @@ class Client:
         ChatOptions selects the explicitly advertised strict typed surface.
         """
         if options is not None:
-            if not isinstance(options, ChatOptions):
-                raise ModelitoConfigurationError("options must be ChatOptions or None")
-            explicit_strict = getattr_static(
-                self.provider, "_modelito_explicit_strict", _UNSET
-            )
-            configurations = [explicit_strict]
-            if self._has_explicit_strict:
-                configurations.append(self._explicit_strict)
-            for configured in configurations:
-                if configured is not _UNSET and configured is not True:
-                    raise ModelitoConfigurationError(
-                        "Typed chat conflicts with explicit non-strict configuration"
-                    )
-            ignored_configuration = getattr_static(
-                self.provider, "_modelito_ignored_constructor_kwargs", ()
-            )
-            if self._unapplied_provider_configuration or ignored_configuration:
-                raise ModelitoConfigurationError(
-                    "Typed chat cannot honour unapplied provider configuration"
-                )
+            self._check_typed_configuration(options)
             if not supports_typed_chat(self.provider):
                 raise ModelitoUnsupportedCapabilityError(
                     "Provider does not advertise strict typed chat"
@@ -408,23 +395,89 @@ class Client:
                 raise ModelitoUnsupportedCapabilityError(
                     "Provider has no strict typed chat implementation"
                 )
-            validated_messages = validate_chat_messages(messages)
-            if settings is not None and not isinstance(settings, dict):
-                raise ModelitoConfigurationError(
-                    "settings must be a dictionary or None"
-                )
-            try:
-                copied_settings = deepcopy(settings)
-            except Exception:
-                raise ModelitoConfigurationError(
-                    "settings cannot be copied safely"
-                ) from None
+            validated_messages, copied_settings = self._copy_typed_request(messages, settings)
             response = method(validated_messages, copied_settings, options=options)
             return validate_typed_response(response, options)
         if hasattr(self.provider, "chat"):
             return cast(Any, self.provider).chat(messages, settings)
         text = self.summarize(messages, settings)
         return Response(text=text)
+
+    def stream_events(
+        self,
+        messages: Iterable[MessageInput],
+        settings: Optional[Dict[str, Any]] = None,
+        *,
+        options: Optional[ChatOptions] = None,
+    ) -> ChatEventStream:
+        """Return strict provisional events; only finished carries a result.
+
+        None selects default capture options here. This method never falls back
+        to legacy streaming or synchronous inference. Use a context manager or
+        close the returned stream on early exit.
+        """
+        options = ChatOptions() if options is None else options
+        self._check_typed_configuration(options)
+        if not supports_typed_stream(self.provider):
+            raise ModelitoUnsupportedCapabilityError(
+                "Provider does not advertise strict typed streaming"
+            )
+        method = getattr(self.provider, "stream_typed", None)
+        if not callable(method):
+            raise ModelitoUnsupportedCapabilityError(
+                "Provider has no strict typed streaming implementation"
+            )
+        validated_messages, copied_settings = self._copy_typed_request(messages, settings)
+        stream = method(validated_messages, copied_settings, options=options)
+        if not isinstance(stream, ChatEventStream):
+            self._discard_invalid_stream(stream)
+            raise ModelitoBadResponseError("Typed provider did not return a ChatEventStream")
+        if stream.options != options:
+            self._discard_invalid_stream(stream)
+            raise ModelitoBadResponseError("Typed stream changed the requested capture options")
+        if stream.closed:
+            raise ModelitoBadResponseError("Typed provider returned an already closed stream")
+        return stream
+
+    @staticmethod
+    def _discard_invalid_stream(stream) -> None:
+        # A provider may have allocated a transport before returning an invalid
+        # object. Dispose it without replacing or leaking the contract error.
+        try:
+            close = getattr(stream, "close", None)
+            if callable(close):
+                close()
+        except Exception:
+            pass
+
+    def _check_typed_configuration(self, options: ChatOptions) -> None:
+        if not isinstance(options, ChatOptions):
+            raise ModelitoConfigurationError("options must be ChatOptions or None")
+        explicit_strict = getattr_static(self.provider, "_modelito_explicit_strict", _UNSET)
+        configurations = [explicit_strict]
+        if self._has_explicit_strict:
+            configurations.append(self._explicit_strict)
+        for configured in configurations:
+            if configured is not _UNSET and configured is not True:
+                raise ModelitoConfigurationError(
+                    "Typed chat conflicts with explicit non-strict configuration"
+                )
+        ignored = getattr_static(self.provider, "_modelito_ignored_constructor_kwargs", ())
+        if self._unapplied_provider_configuration or ignored:
+            raise ModelitoConfigurationError(
+                "Typed chat cannot honour unapplied provider configuration"
+            )
+
+    @staticmethod
+    def _copy_typed_request(messages, settings):
+        validated_messages = validate_chat_messages(messages)
+        if settings is not None and not isinstance(settings, dict):
+            raise ModelitoConfigurationError("settings must be a dictionary or None")
+        try:
+            copied_settings = deepcopy(settings)
+        except Exception:
+            raise ModelitoConfigurationError("settings cannot be copied safely") from None
+        return validated_messages, copied_settings
 
     def chat_json(
         self,

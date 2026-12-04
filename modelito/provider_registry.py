@@ -68,7 +68,7 @@ def get_provider(name: str, **kwargs: Any) -> Optional[SyncProvider]:
         try:
             setattr(provider, "_modelito_ignored_constructor_kwargs", ignored)
         except (AttributeError, TypeError):
-            if supports_typed_chat(provider):
+            if supports_typed_chat(provider) or supports_typed_stream(provider):
                 raise ModelitoConfigurationError(
                     "Typed provider cannot retain unapplied configuration"
                 ) from None
@@ -76,7 +76,7 @@ def get_provider(name: str, **kwargs: Any) -> Optional[SyncProvider]:
         try:
             setattr(provider, "_modelito_explicit_strict", kwargs["strict"])
         except (AttributeError, TypeError):
-            if supports_typed_chat(provider):
+            if supports_typed_chat(provider) or supports_typed_stream(provider):
                 raise ModelitoConfigurationError(
                     "Typed provider cannot retain explicit strict configuration"
                 ) from None
@@ -88,16 +88,24 @@ def supports_typed_chat(provider: Any) -> bool:
     return getattr_static(provider, "supports_typed_chat", False) is True
 
 
+def supports_typed_stream(provider: Any) -> bool:
+    """Return the separate event-stream capability without proxy forwarding."""
+    return getattr_static(provider, "supports_typed_stream", False) is True
+
+
 def get_provider_capabilities(name: str) -> frozenset[str]:
     """Inspect registered capabilities without constructing a provider."""
     cls = PROVIDER_REGISTRY.get(name.lower())
-    if (
-        cls is not None
-        and supports_typed_chat(cls)
-        and callable(getattr_static(cls, "chat_typed", None))
-    ):
-        return frozenset({"typed_chat"})
-    return frozenset()
+    if cls is None:
+        return frozenset()
+    capabilities = set()
+    if supports_typed_chat(cls) and callable(getattr_static(cls, "chat_typed", None)):
+        capabilities.add("typed_chat")
+        if getattr_static(cls, "supports_typed_generate", False) is True:
+            capabilities.add("typed_generate")
+    if supports_typed_stream(cls) and callable(getattr_static(cls, "stream_typed", None)):
+        capabilities.add("typed_stream")
+    return frozenset(capabilities)
 
 
 def get_embedder(name: str, **kwargs: Any) -> Optional[EmbeddingProvider]:
