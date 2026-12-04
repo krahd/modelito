@@ -1,7 +1,7 @@
 """Synthetic child identities and real loopback HTTP; no Ollama/native claims."""
 
 from contextlib import contextmanager
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -939,3 +939,93 @@ def test_windows_candidate_observation_cancellation_does_not_create_state(tmp_pa
             _candidate_observe(name, runtime, cancellation=token)
     assert _candidate_observe("stop", runtime, cancellation=token).disposition == "cancelled"
     assert not runtime.state_dir.exists()
+
+
+@windows_candidate
+def test_windows_candidate_real_child_identity_and_conservative_stop(tmp_path, monkeypatch):
+    """Native child, listener and ACL evidence; the executable is Python, not Ollama."""
+    psutil = pytest.importorskip("psutil")
+    # Use the executable of the actual interpreter, not a possible venv launcher.
+    command = psutil.Process(os.getpid()).exe()
+    (tmp_path / "serve").write_text(
+        "from http.server import BaseHTTPRequestHandler, HTTPServer\n"
+        "import os\n"
+        "from urllib.parse import urlsplit\n"
+        "class Handler(BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n"
+        "        if self.path != '/api/version':\n"
+        "            self.send_error(404)\n"
+        "            return\n"
+        "        body = b'{\"version\":\"0.12.6\"}'\n"
+        "        self.send_response(200)\n"
+        "        self.send_header('Content-Length', str(len(body)))\n"
+        "        self.end_headers()\n"
+        "        self.wfile.write(body)\n"
+        "target = urlsplit(os.environ['OLLAMA_HOST'])\n"
+        "HTTPServer((target.hostname, target.port), Handler).serve_forever()\n",
+        encoding="utf-8",
+    )
+    # Reserve only a loopback port. A competing bind must not be accepted as
+    # this child's listener and must never be signalled by the test.
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    runtime = RuntimeManager(
+        endpoint=f"http://127.0.0.1:{port}", application_id="native-process-fixture",
+        state_dir=tmp_path / "private",
+    )
+    monkeypatch.setattr(ollama_service, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        RuntimeManager, "inspect_installation",
+        lambda manager: RuntimeInstallation(
+            manager.provider, manager.endpoint, manager.application_id,
+            "candidate_found", executable=command,
+        ),
+    )
+    # Retain the exact Popen object for exception-safe test teardown even if
+    # production startup fails before collecting process identity.
+    original_spawn = ollama_service._spawn_ollama_serve
+    children = []
+
+    def spawn(*args, **kwargs):
+        child = original_spawn(*args, **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(ollama_service, "_spawn_ollama_serve", spawn)
+    try:
+        result = lifecycle._start(
+            runtime, timeout=15, cancellation=None, cleanup_timeout=3,
+            directory_context=lifecycle._windows_start_directory,
+        )
+        assert result.disposition == "started", result
+        assert len(children) == 1
+        child = children[0]
+        receipt = result.ownership.receipt
+        assert receipt.pid == child.pid
+        assert receipt.command == (command, "serve")
+        process = psutil.Process(child.pid)
+        assert lifecycle._same(process, receipt)
+        before = receipt_path(runtime).read_bytes()
+        observed = _candidate_observe("inspect_lifecycle", runtime)
+        assert observed.inspection.verified_runtime is True
+        assert observed.ownership.receipt_status == "matched"
+        assert observed.ownership.listener_matches is True
+        stopped = _candidate_observe("stop", runtime)
+        assert stopped.disposition == "ownership_unknown"
+        assert child.poll() is None
+        assert receipt_path(runtime).read_bytes() == before
+
+        # Failure cleanup refuses a mismatched identity even for a known PID.
+        wrong = replace(receipt, created_at=receipt.created_at + 1)
+        assert lifecycle._cleanup(child, process, wrong, 1) == "unknown"
+        assert child.poll() is None
+        # Only the test's actual direct child is eligible for this cleanup.
+        assert lifecycle._cleanup(child, process, receipt, 3) == "stopped"
+        assert child.poll() is not None
+        assert receipt_path(runtime).read_bytes() == before
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=5)
