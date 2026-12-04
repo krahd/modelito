@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Add a repeatable audit against the pinned actual Disk Organiser consumer,
+  including its existing tests, SDK request/response behaviour and legacy
+  helper call signatures. CI exercises the candidate with and without the
+  consumer's optional HTTP fallback. Record existing default-dispatch and
+  administration-target gaps without changing consumer source or release pins.
+
 - Add read-only runtime inspection and explicit model preparation at one
   endpoint. Preserve unknown installation/ownership/readiness states, reject
   known remote aliases before warming, and verify one no-prompt warm-up within
@@ -39,8 +45,8 @@ All notable changes to this project will be documented in this file.
   JSON. Native typed calls retain one generation attempt, a total deadline,
   configured token limits and the selected endpoint without redirects.
 - Document the paired BatLLM candidate and API/consumer compatibility inventory.
-  Typed streaming/generate and recording remain subsequent work; no release
-  pin or ordinary consumer default changes in this candidate.
+  Typed recording remains subsequent work; no release pin or ordinary consumer
+  default changes in this candidate.
 
 - Preserve explicit first `error` events in non-strict raw Ollama and
   OpenAI-compatible streams instead of returning fabricated fallback output.

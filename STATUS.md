@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 01:29
+Last updated: 2026-12-04 01:52
 
 ## Project purpose
 
@@ -33,6 +33,14 @@ test fallbacks.
 
 - Package metadata and public PyPI version: `1.4.9`, including the stream and
   response contract repairs described in Recent changes.
+- The [actual Disk Organiser audit](docs/audits/EXISTING-CONSUMERS-2026-12-04.md)
+  verifies selected SDK calls against its pinned 1.4.3, published 1.4.9 and
+  candidate source. Its explicit wrapper remains compatible with the tested
+  candidate. The default provider dispatch resolves the SDK module instead
+  of the wrapper and uses application heuristics; legacy administration also
+  retains endpoint-selection gaps. These are existing consumer-owned findings,
+  not complete product acceptance. Consumer source and dependency pins remain
+  unchanged.
 - Follow-up source repairs are unreleased: explicit first raw-stream errors
   propagate in non-strict mode, and served streams close their upstream on
   completion, early closure or cancellation. An active synchronous read
@@ -211,6 +219,15 @@ are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
 
+- Actual Disk Organiser compatibility: **27 passed, no skips** on each of
+  actual installed 1.4.3, actual installed 1.4.9, candidate with optional
+  dependencies, and candidate core/dev. The 20 SDK integration cases and
+  seven existing consumer tests use loopback/disposable fixtures; runtime
+  mutation helpers are checked only for signature compatibility. Exact
+  version/import/source evidence and five fault outcomes are recorded by
+  `scripts/check_disk_organiser_compatibility.py`. A dedicated CI job runs the
+  candidate with and without optional `requests`; its remote result belongs
+  to the implementation PR. This audit changes no package runtime source.
 - Combined inference, streaming, downloads and readiness candidate
   (4 December 2026, Python 3.12.16): **1,059 passed, 1 skipped** with optional
   dependencies; **1,055 passed, 5 skipped** without them. The focused
@@ -223,13 +240,14 @@ are documented in `docs/LOCAL-RUNTIMES.md`.
   Independent verified-TLS/direct/CONNECT and exact partial-write probes pass.
   The earlier full streaming gate passed 943/1 with extras and 939/5 without;
   both streaming and readiness sdist/wheel builds and twine checks passed.
-  Readiness remote checks are recorded in its implementation PR.
-- Combined inference/download/streaming consumer gate: **493 BatLLM non-live
-  tests passed, 2 live skips** with candidate source; **385 passed, 110 skipped** with
+  Readiness passed all five applicable remote checks; documentation/native
+  integration jobs remained separately gated.
+- Combined inference/download/streaming/readiness consumer gate: **547 BatLLM non-live
+  tests passed, 2 live skips** with candidate source; **401 passed, 148 skipped** with
   the actual published 1.4.9 wheel. Both also passed four core-history checks.
   The matching inference/download PRs passed their applicable remote CI,
-  including candidate consumer checks on Linux/macOS/Windows. Streaming's
-  remote gate is recorded in its implementation PR.
+  including candidate consumer checks on Linux/macOS/Windows. The paired
+  readiness candidate passed all 17 applicable checks in BatLLM PR #79.
 - No local Ollama executable or reachable daemon is available here. No live
   inference, real download, native GUI, installer, tag or publication was run.
   Candidate source retains package version 1.4.9; source revision/origin must
@@ -354,6 +372,11 @@ Historical release/audit evidence below is retained with its original scope.
 
 ## Recent changes
 
+- Added an actual-consumer compatibility command and pinned Disk Organiser
+  CI fixture. Characterised legacy 1.4.3 weaknesses and existing application
+  fallback/dispatch behaviour, while verifying candidate parity with published
+  1.4.9 on the exercised contracts. No consumer source or pins changed.
+
 - Preserved explicit server error events before the first raw-stream chunk in
   both non-strict Ollama and OpenAI-compatible providers, while retaining
   fallback for unavailable transports. Added idempotent served-stream cleanup
@@ -472,9 +495,11 @@ Historical release/audit evidence below is retained with its original scope.
   in-stream errors now raise; strict `OpenAIProvider` no longer echoes prompts.
   Native cross-platform/install-level application acceptance remains distinct
   from automated checks and is tracked in BatLLM's own `STATUS.md`.
-- Complete native acceptance and consumer/release validation of the opt-in
-  typed synchronous candidate; then deliver typed generate/streaming and the
-  paired downloads-first runtime migration. Keep the legacy text-only
+- Complete native acceptance and release validation of the opt-in typed
+  inference, streaming, downloads and readiness candidates. Continue paired
+  lifecycle/ownership and installation work. The actual Disk Organiser audit
+  provides bounded consumer evidence; default dispatch and administration
+  targeting still need a separately scoped consumer repair. Keep the legacy
   `summarize()` contract and published dependency pins unchanged until release.
 - Set the `OLLAMA_MODEL` repository variable for the self-hosted Ollama
   integration workflow; the test now fails explicitly when it is missing.
@@ -502,7 +527,7 @@ winner table.
 
 ## Next steps
 
-Priority: complete paired readiness consumer/remote verification, then continue lifecycle/ownership and installation extraction through units 3/5b. Typed native streaming/generate (unit 2b) has passed its local and remote gates. The paired typed inference and download candidates have passed local/remote non-live gates; native acceptance and verified public release activation remain open. Validate consumer parity before the relevant release; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
+Priority: continue lifecycle/ownership and installation extraction through units 3/5b. Typed native streaming/generate (unit 2b) and the paired inference, downloads and readiness candidates have passed their local and remote non-live gates. Actual Disk Organiser parity is characterised on the supported SDK call boundary, with its existing consumer defects kept explicit. Native acceptance and verified public release activation remain open; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
@@ -561,4 +586,4 @@ Priority: complete paired readiness consumer/remote verification, then continue 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 01:29
+Last updated: 2026-12-04 01:52
