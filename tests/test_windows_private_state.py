@@ -12,6 +12,7 @@ from modelito._windows_private_state import (
     WindowsPrivateStateError,
     inspect_windows_private_handle,
     open_windows_private_child,
+    publish_windows_private_receipt,
     try_windows_private_lock,
 )
 
@@ -495,5 +496,88 @@ def test_native_lock_initialization_rejects_unsafe_parent_and_hard_link(native, 
             with try_windows_private_lock(parent, "lock", initialize=True):
                 pytest.fail("hard-linked sentinel accepted")
         assert os.path.samefile(parent_path / "original", parent_path / "lock")
+    finally:
+        assert close(parent)
+
+@pytest.mark.parametrize("name", ["../receipt.json", "a:stream.json", "receipt.tmp", "NUL.json"])
+def test_receipt_publication_rejects_invalid_name(name):
+    with pytest.raises(WindowsPrivateStateError, match="invalid_"):
+        publish_windows_private_receipt(1, name, b"{}")
+
+
+@pytest.mark.parametrize("body", [b"", b"x" * 65537, "{}", bytearray(b"{}")])
+def test_receipt_publication_requires_bounded_bytes(body):
+    with pytest.raises(ValueError, match="Receipt body"):
+        publish_windows_private_receipt(1, "receipt.json", body)
+
+
+@windows
+def test_native_receipt_publication_preserves_bytes_and_identity(native, tmp_path):
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    body = b'{"operation_id":"example"}\n'
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            evidence = publish_windows_private_receipt(parent, "receipt.json", body)
+        assert (path / "receipt.json").read_bytes() == body
+        assert not list(path.glob("receipt-*.tmp"))
+        with open_windows_private_child(parent, "receipt.json", directory=False) as (_, reopened):
+            assert reopened == evidence
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_receipt_publication_never_replaces_existing_target(native, tmp_path):
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            original = publish_windows_private_receipt(parent, "receipt.json", b"original")
+            with pytest.raises(WindowsPrivateStateError, match="receipt_publication_failed"):
+                publish_windows_private_receipt(parent, "RECEIPT.json", b"replacement")
+        assert (path / "receipt.json").read_bytes() == b"original"
+        with open_windows_private_child(parent, "receipt.json", directory=False) as (_, reopened):
+            assert reopened == original
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_receipt_publication_refuses_nonprivate_parent(native, tmp_path):
+    sid, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, full_access=True,
+                     dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
+    try:
+        with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+            publish_windows_private_receipt(parent, "receipt.json", b"{}")
+        assert not list(path.iterdir())
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_receipt_failure_before_rename_never_publishes(native, tmp_path, monkeypatch):
+    from modelito import _windows_private_state as state
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+
+    def refuse(_handle, _body):
+        raise WindowsPrivateStateError("receipt_flush_failed")
+
+    try:
+        monkeypatch.setattr(state, "_write_receipt_bytes", refuse)
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            with pytest.raises(WindowsPrivateStateError, match="receipt_flush_failed"):
+                publish_windows_private_receipt(parent, "receipt.json", b"{}")
+        assert not (path / "receipt.json").exists()
+        leftovers = list(path.glob("receipt-*.tmp"))
+        assert len(leftovers) == 1
+        with open_windows_private_child(parent, leftovers[0].name, directory=False):
+            pass
     finally:
         assert close(parent)

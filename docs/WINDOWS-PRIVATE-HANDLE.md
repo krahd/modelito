@@ -41,8 +41,19 @@ This is not exclusive service ownership or protection against mapped-file
 access or nonparticipants. Native fixtures test competing handles and a
 separate process, exception cleanup and unsafe/missing sentinels.
 
+The separate internal receipt-publication candidate accepts bounded, already
+schema-validated bytes and a restricted JSON filename under the held private
+parent. The caller must hold the dedicated interprocess lock. It exclusively
+creates a random private temporary file, writes and flushes the exact bytes,
+checks size and identities, then renames the open source handle in its current
+directory with replacement disabled. Existing targets (including case aliases)
+are preserved. Failed operations can leave private temporary files; no
+pathname-based cleanup or uncertain destination deletion occurs. This is atomic
+publication to an absent name, not replacement/retirement of a stale receipt,
+a crash-durable directory flush or lifecycle activation.
+
 The remaining backend must establish the initial private directory namespace,
-atomic receipt publication, integrate the lock,
+receipt reading and guarded retirement, integrate the lock and publication,
 verify all handles and cleanup, and test actual native process lifecycle.
 A successful ACL observation is not authorisation for any of these operations.
 Existing POSIX paths and Windows capability refusal are unchanged.
@@ -63,3 +74,6 @@ Relative-child primary references:
 
 Lock primary reference:
 - https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-lockfile
+
+Receipt-publication primary reference:
+- https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
