@@ -10,6 +10,7 @@ import pytest
 from modelito._windows_private_state import (
     WindowsPrivateStateError,
     inspect_windows_private_handle,
+    open_windows_private_child,
 )
 
 
@@ -72,7 +73,7 @@ def native():
     )
     free = bind(kernel, "LocalFree", C.c_void_p, C.c_void_p)
 
-    def fixture(path, *, directory=False, dacl=None, unprotect=False):
+    def fixture(path, *, directory=False, dacl=None, unprotect=False, full_access=False):
         descriptor = C.c_void_p()
         if dacl is None:
             dacl = f"P(A;;FA;;;{sid_text})"
@@ -82,7 +83,8 @@ def native():
         try:
             if directory:
                 assert create_dir(str(path), C.byref(attributes))
-                access = 0x00020080 | (0x00040000 if unprotect else 0)
+                access = (0x001F01FF if full_access else
+                          0x00020080 | (0x00040000 if unprotect else 0))
                 handle = create_file(str(path), access, 3, None, 3,
                                      0x02200000, None)
             else:
@@ -172,3 +174,125 @@ def test_native_hard_link_cannot_be_private_state(native, tmp_path):
 def test_invalid_native_handle_is_rejected(handle):
     with pytest.raises(WindowsPrivateStateError, match="invalid_handle"):
         inspect_windows_private_handle(handle, directory=False)
+
+
+@pytest.mark.parametrize("name", [
+    "", ".", "..", "../escape", r"..\escape", r"C:\private", "child:stream",
+    "child.", "child ", "NUL", "con.txt", "COM1.lock", "LPT9", "x" * 129,
+    "résumé", "a\0b",
+])
+def test_relative_name_validation_rejects_namespace_aliases(name):
+    with pytest.raises(WindowsPrivateStateError, match="invalid_child_name"):
+        with open_windows_private_child(1, name, directory=False, create=True):
+            pytest.fail("invalid name opened")
+
+
+@pytest.mark.parametrize("directory,create", [(1, False), (False, 1)])
+def test_relative_flags_are_explicit_booleans(directory, create):
+    with pytest.raises(ValueError, match="booleans"):
+        with open_windows_private_child(1, "child", directory=directory, create=create):
+            pytest.fail("invalid flags opened")
+
+
+@windows
+@pytest.mark.parametrize("directory", [True, False])
+def test_native_relative_child_exclusive_create_and_reopen(native, tmp_path, directory):
+    _, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    try:
+        with open_windows_private_child(parent, "child", directory=directory, create=True) as (handle, evidence):
+            assert evidence.directory is directory
+            assert inspect_windows_private_handle(handle, directory=directory) == evidence
+            assert (parent_path / "child").exists()
+        with pytest.raises(WindowsPrivateStateError, match="child_open_failed"):
+            with open_windows_private_child(parent, "child", directory=directory, create=True):
+                pytest.fail("exclusive creation opened an existing object")
+        with open_windows_private_child(parent, "child", directory=directory) as (_, reopened):
+            assert reopened == evidence
+        with pytest.raises(WindowsPrivateStateError):
+            with open_windows_private_child(parent, "child", directory=not directory):
+                pytest.fail("wrong object kind opened")
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_relative_open_does_not_create_missing_child(native, tmp_path):
+    _, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    try:
+        with pytest.raises(WindowsPrivateStateError, match="child_open_failed"):
+            with open_windows_private_child(parent, "missing", directory=False):
+                pytest.fail("missing object opened")
+        assert not (parent_path / "missing").exists()
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_relative_child_rejects_broad_acl(native, tmp_path):
+    sid, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    try:
+        child = fixture(parent_path / "broad", dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
+        assert close(child)
+        with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+            with open_windows_private_child(parent, "broad", directory=False):
+                pytest.fail("broad ACL accepted")
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_relative_child_rejects_nonprivate_parent(native, tmp_path):
+    sid, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True,
+                     dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
+    try:
+        with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+            with open_windows_private_child(parent, "child", directory=False, create=True):
+                pytest.fail("nonprivate parent accepted")
+        assert not (parent_path / "child").exists()
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_relative_child_rejects_hard_link(native, tmp_path):
+    _, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    try:
+        child = fixture(parent_path / "original")
+        assert close(child)
+        os.link(parent_path / "original", parent_path / "alias")
+        with pytest.raises(WindowsPrivateStateError, match="hard_link"):
+            with open_windows_private_child(parent, "alias", directory=False):
+                pytest.fail("hard link accepted")
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_relative_child_does_not_follow_junction(native, tmp_path):
+    _, fixture, close = native
+    parent_path, target = tmp_path / "parent", tmp_path / "target"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    target_handle = fixture(target, directory=True)
+    assert close(target_handle)
+    link = parent_path / "junction"
+    try:
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                       check=True, capture_output=True)
+        with pytest.raises(WindowsPrivateStateError):
+            with open_windows_private_child(parent, "junction", directory=True):
+                pytest.fail("junction followed")
+        assert target.exists()
+    finally:
+        if link.exists():
+            os.rmdir(link)
+        assert close(parent)
