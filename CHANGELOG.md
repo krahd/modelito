@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Add explicit local runtime start/attach, receipt inspection and conservative
+  stop assessment. A separate read-only lifecycle snapshot keeps direct protocol
+  evidence apart from ownership failures and preserves cancellation. Freeze
+  checked loopback addresses, bypass ambient proxies,
+  require actual connection refusal before a launch, and attribute readiness
+  to the new child's exact process and listening socket. Keep failure cleanup
+  separately bounded and report its outcome, including context-release errors.
+  Atomic private receipts record provenance without claiming exclusive use;
+  no established service is signalled. Windows private-state support remains
+  explicitly unavailable pending ACL implementation and native verification.
+
 - Add a repeatable audit against the pinned actual Disk Organiser consumer,
   including its existing tests, SDK request/response behaviour and legacy
   helper call signatures. CI exercises the candidate with and without the

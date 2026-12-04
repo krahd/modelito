@@ -1481,7 +1481,18 @@ def start_detached_ollama_serve(
         start_args: Optional list of extra args to append to ``serve``.
         env: Optional environment mapping to merge into the child process.
     """
-    command = resolve_ollama_command()
+    process = _spawn_ollama_serve(resolve_ollama_command(), host, start_args, env)
+    _record_owned_server(host, process)
+    return process
+
+
+def _spawn_ollama_serve(
+    command: str,
+    host: str,
+    start_args: Optional[List[str]] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> subprocess.Popen[Any]:
+    """Shared detached launch mechanism; receipt policy belongs to the caller."""
     cmd = [command, "serve"]
     if start_args:
         cmd.extend(start_args)
@@ -1516,7 +1527,6 @@ def start_detached_ollama_serve(
             text=True,
             start_new_session=True,
         )
-    _record_owned_server(host, process)
     return process
 
 

@@ -1,6 +1,7 @@
 """Private HTTP transport with a wall-clock deadline, including partial reads."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import errno
 import http.client
 import io
@@ -12,7 +13,7 @@ import socket
 import ssl
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 from urllib.request import (
     HTTPHandler,
     HTTPRedirectHandler,
@@ -32,6 +33,61 @@ _TLS_CONTEXT.set_alpn_protocols(["http/1.1"])
 
 class HTTPCallCancelled(InterruptedError):
     """The client stopped waiting; server-side cancellation is unconfirmed."""
+
+
+class HTTPConnectRefused(ConnectionRefusedError):
+    """Every address in a checked direct endpoint refused the connection."""
+
+
+@dataclass(frozen=True)
+class _ResolvedAddresses:
+    host: str
+    port: int
+    addresses: tuple[tuple[Any, ...], ...]
+
+
+def _resolve_addresses(host, port, remaining, cancellation=None):
+    """Bound the DNS wait; a detached resolver cannot issue a request."""
+    remaining()
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        resolved = queue.Queue(maxsize=1)
+
+        def publish(value):
+            try:
+                resolved.put_nowait(value)
+            except queue.Full:
+                pass
+
+        def resolve():
+            try:
+                publish(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM))
+            except Exception as exc:
+                publish(exc)
+
+        unregister = (
+            cancellation._register(
+                lambda: publish(HTTPCallCancelled("HTTP DNS wait cancelled"))
+            )
+            if cancellation is not None
+            else lambda: None
+        )
+        threading.Thread(target=resolve, daemon=True).start()
+        try:
+            addresses = resolved.get(timeout=remaining())
+        except queue.Empty as exc:
+            raise TimeoutError("HTTP DNS deadline exceeded") from exc
+        finally:
+            unregister()
+        if isinstance(addresses, Exception):
+            raise addresses
+    else:
+        addresses = socket.getaddrinfo(
+            host, port, 0, socket.SOCK_STREAM, 0, socket.AI_NUMERICHOST
+        )
+    remaining()
+    return _ResolvedAddresses(host, port, tuple(addresses))
 
 
 class CancellationToken:
@@ -82,12 +138,23 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 @contextmanager
-def urlopen(url, timeout=60.0, *, cancellation=None, follow_redirects=True):
+def urlopen(
+    url, timeout=60.0, *, cancellation=None, follow_redirects=True,
+    use_proxies=True, resolved_addresses=None, on_connection=None,
+):
     """Open one request with a total deadline and optional cancellation.
 
     Existing callers retain urllib's redirect behaviour. Strict callers can
-    refuse redirects to preserve the explicitly selected endpoint.
+    refuse redirects to preserve the explicitly selected endpoint. Local
+    lifecycle operations disable proxies and supply checked, frozen addresses
+    bound to the original host and port. Default HTTP behaviour is unchanged.
     """
+    if resolved_addresses is not None and (
+        not isinstance(resolved_addresses, _ResolvedAddresses)
+        or use_proxies is not False
+        or follow_redirects is not False
+    ):
+        raise ValueError("Frozen HTTP addresses require direct, non-redirected transport")
     timeout = float(timeout)
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be finite and positive")
@@ -238,46 +305,14 @@ def urlopen(url, timeout=60.0, *, cancellation=None, follow_redirects=True):
 
     def create_connection(address, timeout=None, source_address=None, **kwargs):
         host, port = address
-        # System DNS calls have no cancellation API. Bound the caller's wait;
-        # the daemon resolver owns no request socket and cannot send a POST.
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            resolved = queue.Queue(maxsize=1)
-
-            def publish(value):
-                try:
-                    resolved.put_nowait(value)
-                except queue.Full:
-                    pass
-
-            def resolve():
-                try:
-                    publish(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM))
-                except Exception as exc:
-                    publish(exc)
-
-            unregister_dns = (
-                cancellation._register(
-                    lambda: publish(HTTPCallCancelled("HTTP DNS wait cancelled"))
-                )
-                if cancellation is not None
-                else lambda: None
-            )
-            threading.Thread(target=resolve, daemon=True).start()
-            try:
-                addresses = resolved.get(timeout=remaining())
-            except queue.Empty as exc:
-                raise TimeoutError("HTTP DNS deadline exceeded") from exc
-            finally:
-                unregister_dns()
-            if isinstance(addresses, Exception):
-                raise addresses
+        if resolved_addresses is not None:
+            if host != resolved_addresses.host or port != resolved_addresses.port:
+                raise ValueError("Frozen HTTP addresses do not match the request origin")
+            addresses = resolved_addresses.addresses
         else:
-            addresses = socket.getaddrinfo(
-                host, port, 0, socket.SOCK_STREAM, 0, socket.AI_NUMERICHOST
-            )
+            addresses = _resolve_addresses(host, port, remaining, cancellation).addresses
         error = None
+        all_refused = bool(addresses)
         for family, kind, proto, _, target in addresses:
             budget = remaining()
             sock = socket.socket(family, kind, proto)
@@ -307,11 +342,18 @@ def urlopen(url, timeout=60.0, *, cancellation=None, follow_redirects=True):
                     if result:
                         raise OSError(result, "HTTP connection failed")
                 remaining()
+                if on_connection is not None:
+                    on_connection(sock.getpeername())
                 return sock
             except OSError as exc:
                 sock.close()
                 error = exc
+                all_refused = all_refused and exc.errno in {
+                    errno.ECONNREFUSED, getattr(errno, "WSAECONNREFUSED", 10061)
+                }
         if error is not None:
+            if resolved_addresses is not None and all_refused:
+                raise HTTPConnectRefused(errno.ECONNREFUSED, "Direct endpoint refused connections") from None
             raise error
         raise OSError("No addresses for HTTP endpoint")
 
@@ -359,7 +401,10 @@ def urlopen(url, timeout=60.0, *, cancellation=None, follow_redirects=True):
     timer.start()
     try:
         remaining()
-        handlers = [ProxyHandler(_PROXIES), HTTP(), HTTPS(context=_TLS_CONTEXT)]
+        handlers = [
+            ProxyHandler(_PROXIES if use_proxies else {}),
+            HTTP(), HTTPS(context=_TLS_CONTEXT),
+        ]
         if not follow_redirects:
             handlers.append(_NoRedirect())
         with build_opener(*handlers).open(url, timeout=timeout) as response:

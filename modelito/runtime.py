@@ -1,7 +1,7 @@
-"""Explicit native Ollama inspection, preparation, downloads and inventory.
+"""Explicit native Ollama runtime operations with separate mutation boundaries.
 
-This facade never installs software, launches processes, selects models, or
-manages process ownership. Legacy helpers retain their existing behaviour.
+Inspection, preparation, downloads and local process lifecycle remain separate
+operations. Legacy helpers retain their existing behaviour.
 """
 
 from __future__ import annotations
@@ -21,7 +21,13 @@ from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request
 from uuid import uuid4
 
-from ._http_deadline import CancellationToken, HTTPCallCancelled, urlopen
+from ._http_deadline import (
+    CancellationToken,
+    HTTPCallCancelled,
+    HTTPConnectRefused,
+    _ResolvedAddresses,
+    urlopen,
+)
 from .exceptions import LLMProviderError
 
 __all__ = [
@@ -37,8 +43,13 @@ __all__ = [
     "RuntimeDownloadError",
     "RuntimeFailure",
     "RuntimeInspection",
+    "RuntimeLifecycleInspection",
     "RuntimeManager",
     "RuntimeOperationError",
+    "RuntimeOwnership",
+    "RuntimeReceipt",
+    "RuntimeStartResult",
+    "RuntimeStopResult",
 ]
 
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]*\Z")
@@ -103,6 +114,80 @@ class RuntimeInspection:
     installed: bool | None = field(default=None, init=False)
     ownership: Literal["unknown"] = field(default="unknown", init=False)
     model_ready: bool | None = field(default=None, init=False)
+
+
+@dataclass(frozen=True)
+class RuntimeReceipt:
+    """Recorded launch provenance, never permission to stop a shared service."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    operation_id: str
+    pid: int
+    created_at: float
+    executable: str
+    command: tuple[str, ...]
+    schema_version: Literal[1] = field(default=1, init=False)
+
+
+@dataclass(frozen=True)
+class RuntimeOwnership:
+    """Receipt and current process evidence; unknown use forbids shutdown."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    receipt_status: Literal[
+        "absent", "invalid", "foreign", "stale", "matched", "unknown"
+    ] = "unknown"
+    receipt: RuntimeReceipt | None = None
+    process_running: bool | None = None
+    listener_matches: bool | None = None
+    failure: RuntimeFailure | None = None
+    shutdown_authority: Literal["unknown"] = field(default="unknown", init=False)
+
+
+@dataclass(frozen=True)
+class RuntimeLifecycleInspection:
+    """Read-only direct local protocol and independently observed provenance."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    inspection: RuntimeInspection
+    ownership: RuntimeOwnership
+
+
+@dataclass(frozen=True)
+class RuntimeStartResult:
+    """Launch/attach outcome, including the separately bounded failure cleanup."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    operation_id: str
+    disposition: Literal["started", "attached", "failed", "cancelled"]
+    inspection: RuntimeInspection | None = None
+    ownership: RuntimeOwnership | None = None
+    cleanup: Literal["not_needed", "stopped", "unknown"] = "not_needed"
+    failure: RuntimeFailure | None = None
+
+
+@dataclass(frozen=True)
+class RuntimeStopResult:
+    """Conservative stop assessment; this candidate never signals a service."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    disposition: Literal[
+        "already_stopped", "external_left_running", "ownership_unknown",
+        "failed", "cancelled",
+    ]
+    inspection: RuntimeInspection | None = None
+    ownership: RuntimeOwnership | None = None
+    failure: RuntimeFailure | None = None
 
 
 @dataclass(frozen=True)
@@ -221,6 +306,10 @@ def _cancellation(value: CancellationToken | None) -> CancellationToken:
 
 def _failure(error: RuntimeDownloadError) -> RuntimeFailure:
     messages = {
+        "connection_refused": (
+            "Every checked local address refused the connection.",
+            "Start the selected local runtime explicitly if needed.",
+        ),
         "connection": (
             "The connection to the configured Ollama endpoint failed.",
             "Check the endpoint and network connection; start Ollama explicitly if needed.",
@@ -585,8 +674,8 @@ class DownloadOperation(Iterator[DownloadEvent]):
 class RuntimeManager:
     """An explicit endpoint and application identity; construction has no I/O.
 
-    ``state_dir`` is reserved for subsequent ownership operations and is not
-    created or read. A local executable is neither discovered nor required.
+    ``state_dir`` is used only by explicit lifecycle operations. Construction,
+    HTTP inspection, preparation and downloads perform no local process work.
     """
 
     def __init__(
@@ -648,6 +737,66 @@ class RuntimeManager:
     def state_dir(self) -> Path | None:
         return self._state_dir
 
+    def inspect_ownership(
+        self, *, timeout: float = 5.0,
+        cancellation: CancellationToken | None = None,
+    ) -> RuntimeOwnership:
+        """Read a private receipt and inspect its process without creating files.
+
+        A match records provenance, not exclusive use or shutdown permission.
+        Local HTTP loopback origins and an explicit state directory are required.
+        """
+        from ._runtime_lifecycle import inspect_ownership
+
+        return inspect_ownership(self, timeout=timeout, cancellation=cancellation)
+
+    def inspect_lifecycle(
+        self, *, timeout: float = 5.0,
+        cancellation: CancellationToken | None = None,
+    ) -> RuntimeLifecycleInspection:
+        """Inspect direct local protocol and provenance under one budget.
+
+        Checked loopback addresses bypass proxies and redirects. This read-only
+        operation never creates files, takes a lock, discovers an executable,
+        starts a process or prepares a model. Protocol and ownership failures
+        remain separate; cancellation raises RuntimeCancelledError.
+        """
+        from ._runtime_lifecycle import inspect_lifecycle
+
+        return inspect_lifecycle(self, timeout=timeout, cancellation=cancellation)
+
+    def start(
+        self, *, timeout: float = 30.0,
+        cancellation: CancellationToken | None = None,
+        cleanup_timeout: float = 3.0,
+    ) -> RuntimeStartResult:
+        """Explicitly attach or launch an installed local Ollama executable.
+
+        Operational failures and cancellation return structured outcomes so
+        bounded cleanup uncertainty remains visible. Only the new child of
+        this invocation can be cleaned up; an established service is preserved.
+        No model is downloaded, loaded, selected or saved.
+        """
+        from ._runtime_lifecycle import start
+
+        return start(
+            self, timeout=timeout, cancellation=cancellation,
+            cleanup_timeout=cleanup_timeout,
+        )
+
+    def stop(
+        self, *, timeout: float = 5.0,
+        cancellation: CancellationToken | None = None,
+    ) -> RuntimeStopResult:
+        """Report why an established service is preserved or already absent.
+
+        This candidate has no observable exclusive shutdown authority and
+        therefore never signals an established process, even with a receipt.
+        """
+        from ._runtime_lifecycle import stop
+
+        return stop(self, timeout=timeout, cancellation=cancellation)
+
     def download(
         self,
         model: str,
@@ -676,7 +825,9 @@ class RuntimeManager:
         return self._inspect(selected, deadline, _cancellation(cancellation))
 
     def _inspect(
-        self, model: str | None, deadline: float, cancellation: CancellationToken
+        self, model: str | None, deadline: float, cancellation: CancellationToken,
+        *, resolved_addresses: _ResolvedAddresses | None = None,
+        on_connection: Callable[[tuple[Any, ...]], None] | None = None,
     ) -> RuntimeInspection:
         snapshot = RuntimeInspection(
             self.provider, self.endpoint, self.application_id, model=model
@@ -693,6 +844,8 @@ class RuntimeManager:
                 cancellation,
                 limit=_MAX_INSPECTION_BYTES,
                 on_response=received_response,
+                resolved_addresses=resolved_addresses,
+                on_connection=on_connection,
             )
             version = _optional_string(data, "version")
             if version is None:
@@ -721,12 +874,17 @@ class RuntimeManager:
             return snapshot
         except Exception as exc:
             error = _map_error(exc)
+            cause = exc.reason if isinstance(exc, URLError) else exc
+            if resolved_addresses is not None and isinstance(cause, HTTPConnectRefused):
+                error = RuntimeOperationError(
+                    "Checked local endpoint refused connections", code="connection_refused"
+                )
             if isinstance(error, RuntimeCancelledError):
                 raise error from None
             if snapshot.verified_runtime is None:
                 if error.code in {"http", "protocol", "provider"}:
                     snapshot = replace(snapshot, reachable=True)
-                elif error.code == "connection" and snapshot.reachable is None:
+                elif error.code in {"connection", "connection_refused"} and snapshot.reachable is None:
                     snapshot = replace(snapshot, reachable=False)
                 if error.code == "protocol":
                     snapshot = replace(snapshot, verified_runtime=False)
@@ -856,6 +1014,8 @@ class RuntimeManager:
         limit: int,
         payload: dict[str, Any] | None = None,
         on_response: Callable[[], None] | None = None,
+        resolved_addresses: _ResolvedAddresses | None = None,
+        on_connection: Callable[[tuple[Any, ...]], None] | None = None,
     ) -> dict[str, Any]:
         """One bounded native JSON request using the existing shared transport."""
         headers = {"Accept": "application/json"}
@@ -871,11 +1031,17 @@ class RuntimeManager:
             headers=headers,
             method="GET" if payload is None else "POST",
         )
+        direct = (
+            {"use_proxies": False, "resolved_addresses": resolved_addresses,
+             "on_connection": on_connection}
+            if resolved_addresses is not None else {}
+        )
         with urlopen(
             request,
             timeout=_remaining(deadline, cancellation),
             cancellation=cancellation,
             follow_redirects=False,
+            **direct,
         ) as response:
             if on_response is not None:
                 on_response()

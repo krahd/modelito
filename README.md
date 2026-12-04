@@ -83,6 +83,7 @@ See the `docs/` folder for more details:
 - [TYPED-CHAT.md](docs/TYPED-CHAT.md) — Unreleased strict native chat/generate and typed event streams
 - [RUNTIME-DOWNLOADS.md](docs/RUNTIME-DOWNLOADS.md) — Explicit candidate downloads, cancellation and inventory verification
 - [RUNTIME-READINESS.md](docs/RUNTIME-READINESS.md) — Read-only runtime inspection and explicit model preparation
+- [RUNTIME-LIFECYCLE.md](docs/RUNTIME-LIFECYCLE.md) — Explicit local start/attach, private process provenance and conservative stop outcomes
 - [Inference compatibility inventory](docs/audits/INFERENCE-COMPATIBILITY-2026-12-04.md) — Pinned API/consumer boundaries and candidate validation scope
 - [LOCAL-RUNTIMES.md](docs/LOCAL-RUNTIMES.md) — Local runtime profiles, capabilities, and benchmarking
 - [local-openai-compatible.md](docs/local-openai-compatible.md) — Using local OpenAI-compatible servers
