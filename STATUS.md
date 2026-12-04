@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 00:33
+Last updated: 2026-12-04 00:55
 
 ## Project purpose
 
@@ -15,6 +15,14 @@ test fallbacks.
 - The agreed [consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) is tracked in [#27](https://github.com/krahd/modelito/issues/27), with dependent [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). The first paired inference candidate is implemented in source: strict typed native non-streaming Ollama chat and opt-in desktop/research consumption. Modelito owns inference/runtime mechanisms; BatLLM retains game/research policy, consent and UI. The [compatibility inventory](docs/audits/INFERENCE-COMPATIBILITY-2026-12-04.md) records the boundaries. Native acceptance and publication remain open; ordinary BatLLM installations still use published 1.4.9.
 
 - [Typed chat](docs/TYPED-CHAT.md) is explicitly selected with `ChatOptions` on the existing `Client.chat`. It preserves exact answer text, separately captured native thinking, completion/model/usage metadata, strict text-only inputs and one generation attempt. Unsupported capabilities/configuration fail explicitly; raw and reasoning capture default off. Existing positional Response fields and legacy APIs remain compatible. Frozen event data types are defined, but typed streaming/generate, hosted typed adapters and typed recording/replay are not advertised yet.
+
+- The initial [runtime download candidate](docs/RUNTIME-DOWNLOADS.md) provides
+  endpoint-bound inventory and native Ollama downloads with active cancellation,
+  total deadlines, per-layer progress and verified terminal inventory. It
+  preserves remote-alias metadata and does not equate presence with local
+  weights. No local executable, fallback, redirect or automatic retry is used.
+  Installation, readiness/preparation and process ownership remain later slices;
+  legacy helpers and published consumer defaults remain available.
 
 - Package metadata and public PyPI version: `1.4.9`, including the stream and
   response contract repairs described in Recent changes.
@@ -195,6 +203,17 @@ Local runtime policy, benchmark usage, capability caveats, and upstream sources
 are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
+
+- Downloads paired with the inference candidate (4 December 2026): **826 passed,
+  1 skipped** in the full Modelito non-integration suite, including **88** focused
+  runtime/transport tests. Ruff and mypy (46 files) passed. Combined BatLLM
+  inference/download source passed **493 non-live tests, 2 live skips** with
+  the candidate and **385 passed, 110 skipped** with the actual published 1.4.9
+  wheel; each also passed four core-history checks. Independent review verified
+  stalled reads, active cancellation, confirmed-target races, malformed endpoint
+  rejection, remote aliases and stale UI callbacks. No real model download or
+  native GUI test was performed. Default BatLLM A4 and actual legacy removal
+  remain open until the verified release migration.
 
 - Typed synchronous candidate (4 December 2026, Python 3.12.16): **742 passed,
   1 skipped** with the installed OpenAI/HTTP/serving extras, and **738 passed,
@@ -533,4 +552,4 @@ Priority: finish remote verification and native acceptance of the paired typed O
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 00:33
+Last updated: 2026-12-04 00:55

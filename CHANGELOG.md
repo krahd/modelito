@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Add explicit native Ollama downloads and endpoint-bound inventory through
+  `modelito.runtime.RuntimeManager`. Downloads have a total deadline, active
+  cancellation, per-layer progress and terminal inventory verification, with
+  no CLI requirement, redirect, fallback or automatic retry. Inventory retains
+  reported remote-model metadata without treating presence as local weights.
+
 - Add opt-in strict typed native Ollama chat on the existing `Client.chat`,
   preserving exact answer text and exposing separately captured thinking,
   completion, model and usage metadata. New capture options and event value
