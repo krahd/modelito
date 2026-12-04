@@ -21,6 +21,18 @@ class WindowsPrivateStateError(RuntimeError):
         super().__init__(f"Windows private-state evidence unavailable: {code}")
 
 
+class WindowsPrivateObjectAbsent(WindowsPrivateStateError):
+    """A native open-only lookup reported a missing literal child name.
+
+    This is a bounded observation, not a durable reservation. Other native
+    failures (including sharing, permissions, path or creation failures) do
+    not establish absence. Preserve the existing error code for callers.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("child_open_failed")
+
+
 @dataclass(frozen=True)
 class WindowsPrivateHandleEvidence:
     volume_serial: int
@@ -319,6 +331,13 @@ def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
             or io_status.information not in expected_information):
         if value and value != C.c_void_p(-1).value:
             api.close(value)
+        # Only an open-only, single-component lookup with no returned handle
+        # and STATUS_OBJECT_NAME_NOT_FOUND establishes observed absence.
+        # Never interpret a sharing/ACL error, collision, path error or
+        # anomalous handle/result as absence.
+        if (not create and not open_if and value is None
+                and (status & 0xFFFFFFFF) == 0xC0000034):
+            raise WindowsPrivateObjectAbsent()
         raise WindowsPrivateStateError("child_open_failed")
     return int(value)
 
@@ -651,7 +670,7 @@ def _drive_root(api: _Win32, drive: str) -> int:
 
 @contextmanager
 def open_windows_private_root(
-    path: str, *, create: bool = False,
+    path: str, *, create: bool = False, initialize: bool = False,
 ) -> Iterator[tuple[int, WindowsPrivateHandleEvidence]]:
     """Hold a verified private directory reached without reparse traversal.
 
@@ -661,8 +680,11 @@ def open_windows_private_root(
     private, and are never created or repaired. Only the final component
     may be explicitly and exclusively created with a protected owner-only
     descriptor. Existing final directories must already satisfy the private
-    handle contract. No path-based fallback, ACL repair or cleanup of a
-    failed creation. The returned handle is valid inside the context only.
+    handle contract. Explicit initialize=True opens the final component first
+    and creates it only after a native missing-name observation under the same
+    held parent. A concurrent creation collision fails closed; it is not
+    retried. No path-based fallback, ACL repair or cleanup of a failed
+    creation. The returned handle is valid inside the context only.
 
     This pins a namespace for the operation; it does not establish exclusive
     service ownership, future path identity, or defence against privileged
@@ -672,6 +694,10 @@ def open_windows_private_root(
     drive, parts = _root_path_parts(path)
     if type(create) is not bool:
         raise ValueError("create must be a boolean")
+    if type(initialize) is not bool:
+        raise ValueError("initialize must be a boolean")
+    if create and initialize:
+        raise ValueError("create and initialize are mutually exclusive")
     if os.name != "nt":
         raise WindowsPrivateStateError("unsupported_platform")
     api = _Win32()
@@ -692,13 +718,18 @@ def open_windows_private_root(
             ancestors.append((parent, observed))
         # No DELETE access permits separate participating directory handles
         # while retaining no-delete sharing. The final handle can create files.
+        if not create:
+            try:
+                handle = _relative_open(api, parent, parts[-1], directory=True,
+                                        create=False, descriptor=None, access=0x001201BF)
+            except WindowsPrivateObjectAbsent:
+                if not initialize:
+                    raise
+                create = True
         if create:
             with _private_descriptor(api) as descriptor:
                 handle = _relative_open(api, parent, parts[-1], directory=True,
                                         create=True, descriptor=descriptor, access=0x001201BF)
-        else:
-            handle = _relative_open(api, parent, parts[-1], directory=True,
-                                    create=False, descriptor=None, access=0x001201BF)
         stack.callback(_close_root_handle, api, handle)
         evidence = inspect_windows_private_handle(handle, directory=True)
         _require(evidence.volume_serial == root_evidence.volume_serial
