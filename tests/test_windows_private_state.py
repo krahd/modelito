@@ -10,6 +10,7 @@ import pytest
 
 from modelito._windows_private_state import (
     WindowsPrivateHandleEvidence,
+    WindowsPrivateObjectAbsent,
     WindowsPrivateStateError,
     inspect_windows_private_handle,
     open_windows_private_child,
@@ -639,7 +640,7 @@ def test_native_receipt_read_refuses_missing_broad_and_hard_link(native, tmp_pat
     parent = fixture(path, directory=True, shared_directory=True)
     try:
         with try_windows_private_lock(parent, "lock", initialize=True):
-            with pytest.raises(WindowsPrivateStateError, match="child_open_failed"):
+            with pytest.raises(WindowsPrivateObjectAbsent, match="child_open_failed"):
                 read_windows_private_receipt(parent, "missing.json")
             assert not (path / "missing.json").exists()
             child = fixture(path / "broad.json", dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
@@ -664,8 +665,9 @@ def test_native_receipt_read_refuses_overlapping_writer(native, tmp_path):
         with try_windows_private_lock(parent, "lock", initialize=True):
             evidence = publish_windows_private_receipt(parent, "receipt.json", b"original")
             with (path / "receipt.json").open("r+b"):
-                with pytest.raises(WindowsPrivateStateError, match="child_open_failed"):
+                with pytest.raises(WindowsPrivateStateError, match="child_open_failed") as exc:
                     read_windows_private_receipt(parent, "receipt.json")
+                assert not isinstance(exc.value, WindowsPrivateObjectAbsent)
             assert read_windows_private_receipt(parent, "receipt.json") == (b"original", evidence)
     finally:
         assert close(parent)
@@ -792,9 +794,14 @@ def test_private_root_refuses_ambiguous_paths(path):
             pytest.fail("invalid path accepted")
 
 
-def test_private_root_creation_flag_is_explicit():
-    with pytest.raises(ValueError, match="create must be a boolean"):
-        with open_windows_private_root(r"C:\private", create=1):
+@pytest.mark.parametrize(("kwargs", "message"), [
+    ({"create": 1}, "create must be a boolean"),
+    ({"initialize": 1}, "initialize must be a boolean"),
+    ({"create": True, "initialize": True}, "mutually exclusive"),
+])
+def test_private_root_creation_flag_is_explicit(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        with open_windows_private_root(r"C:\private", **kwargs):
             pytest.fail("implicit creation accepted")
 
 
@@ -813,7 +820,7 @@ def test_native_private_root_exclusive_creation_reopen_and_child_operations(tmp_
     path = parent / "private state"
     with open_windows_private_root(str(path), create=True) as (handle, first):
         assert inspect_windows_private_handle(handle, directory=True) == first
-        with open_windows_private_root(str(path)) as (_, second):
+        with open_windows_private_root(str(path), initialize=True) as (_, second):
             assert first == second
         with try_windows_private_lock(handle, "lock", initialize=True):
             body = b'{"test":true}'
@@ -821,9 +828,10 @@ def test_native_private_root_exclusive_creation_reopen_and_child_operations(tmp_
             assert read_windows_private_receipt(handle, "test.json") == (body, published)
             retire_windows_private_receipt(handle, "test.json", expected_body=body,
                                            expected_evidence=published)
-        with pytest.raises(WindowsPrivateStateError):
+        with pytest.raises(WindowsPrivateStateError) as exc:
             with open_windows_private_root(str(path), create=True):
                 pytest.fail("exclusive creation reused an existing directory")
+        assert not isinstance(exc.value, WindowsPrivateObjectAbsent)
     with open_windows_private_root(str(path)) as (_, reopened):
         assert reopened == first
     assert not (path / "test.json").exists()
@@ -832,14 +840,25 @@ def test_native_private_root_exclusive_creation_reopen_and_child_operations(tmp_
 @windows
 def test_native_private_root_does_not_create_missing_ancestors(tmp_path):
     path = tmp_path / "missing" / "private"
-    with pytest.raises(WindowsPrivateStateError):
-        with open_windows_private_root(str(path), create=True):
-            pytest.fail("missing ancestor created")
-    assert not path.parent.exists()
-    with pytest.raises(WindowsPrivateStateError):
+    for kwargs in ({"create": True}, {"initialize": True}, {}):
+        with pytest.raises(WindowsPrivateObjectAbsent):
+            with open_windows_private_root(str(path), **kwargs):
+                pytest.fail("missing ancestor created")
+        assert not path.parent.exists()
+    with pytest.raises(WindowsPrivateObjectAbsent):
         with open_windows_private_root(str(tmp_path / "absent")):
             pytest.fail("missing root created by read")
     assert not (tmp_path / "absent").exists()
+
+
+@windows
+def test_native_private_root_initialization_creates_only_missing_final(tmp_path):
+    path = tmp_path / "private"
+    with open_windows_private_root(str(path), initialize=True) as (handle, first):
+        assert inspect_windows_private_handle(handle, directory=True) == first
+    with open_windows_private_root(str(path), initialize=True) as (_, second):
+        assert second == first
+    assert path.is_dir()
 
 
 @windows
@@ -848,9 +867,11 @@ def test_native_private_root_rejects_broad_final_acl(native, tmp_path):
     path = tmp_path / "broad"
     handle = fixture(path, directory=True, dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
     assert close(handle)
-    with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
-        with open_windows_private_root(str(path)):
-            pytest.fail("nonprivate final directory accepted")
+    for initialize in (False, True):
+        with pytest.raises(WindowsPrivateStateError, match="dacl_not_private") as exc:
+            with open_windows_private_root(str(path), initialize=initialize):
+                pytest.fail("nonprivate final directory accepted")
+        assert not isinstance(exc.value, WindowsPrivateObjectAbsent)
     assert path.is_dir()
 
 
