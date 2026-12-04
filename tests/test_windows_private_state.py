@@ -398,3 +398,102 @@ sys.exit(result)
         assert (parent_path / "lock").stat().st_size == 0
     finally:
         assert close(parent)
+
+
+@pytest.mark.parametrize("initialize", [None, 0, 1, "yes"])
+def test_lock_initialization_requires_explicit_boolean(initialize):
+    with pytest.raises(ValueError, match="initialize must be a boolean"):
+        with try_windows_private_lock(1, "lock", initialize=initialize):
+            pytest.fail("invalid initialization flag accepted")
+
+
+@windows
+def test_native_lock_initialization_is_idempotent_and_contends(native, tmp_path):
+    _, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, shared_directory=True)
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True) as first:
+            assert (parent_path / "lock").exists()
+            with pytest.raises(WindowsPrivateStateError, match="lock_busy"):
+                with try_windows_private_lock(parent, "lock", initialize=True):
+                    pytest.fail("overlapping initializer acquired lock")
+            with pytest.raises(WindowsPrivateStateError, match="lock_busy"):
+                with try_windows_private_lock(parent, "lock"):
+                    pytest.fail("legacy lock opener acquired lock")
+        with try_windows_private_lock(parent, "lock", initialize=True) as second:
+            assert second == first
+        with try_windows_private_lock(parent, "lock") as third:
+            assert third == first
+        assert (parent_path / "lock").stat().st_size == 0
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_lock_initialization_preserves_existing_nonempty_sentinel(native, tmp_path):
+    _, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    try:
+        path = parent_path / "lock"
+        child = fixture(path)
+        assert close(child)
+        path.write_bytes(b"do not overwrite")
+        with open_windows_private_child(parent, "lock", directory=False) as (_, before):
+            pass
+        with pytest.raises(WindowsPrivateStateError, match="sentinel_not_empty"):
+            with try_windows_private_lock(parent, "lock", initialize=True):
+                pytest.fail("nonempty sentinel accepted")
+        assert path.read_bytes() == b"do not overwrite"
+        # Refusal must release its lock and preserve the original identity.
+        with try_windows_private_lock(parent, "lock") as after:
+            assert after == before
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_lock_initialization_refuses_existing_broad_acl(native, tmp_path):
+    sid, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    try:
+        child = fixture(parent_path / "lock", dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
+        assert close(child)
+        with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+            with try_windows_private_lock(parent, "lock", initialize=True):
+                pytest.fail("nonprivate sentinel accepted")
+        # No ACL repair and no replacement.
+        with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+            with open_windows_private_child(parent, "lock", directory=False):
+                pytest.fail("existing ACL was changed")
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_lock_initialization_rejects_unsafe_parent_and_hard_link(native, tmp_path):
+    sid, fixture, close = native
+    broad_path = tmp_path / "broad"
+    broad = fixture(broad_path, directory=True, full_access=True,
+                    dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
+    try:
+        with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+            with try_windows_private_lock(broad, "lock", initialize=True):
+                pytest.fail("unsafe parent accepted")
+        assert not (broad_path / "lock").exists()
+    finally:
+        assert close(broad)
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    try:
+        child = fixture(parent_path / "original")
+        assert close(child)
+        os.link(parent_path / "original", parent_path / "lock")
+        with pytest.raises(WindowsPrivateStateError, match="hard_link"):
+            with try_windows_private_lock(parent, "lock", initialize=True):
+                pytest.fail("hard-linked sentinel accepted")
+        assert os.path.samefile(parent_path / "original", parent_path / "lock")
+    finally:
+        assert close(parent)

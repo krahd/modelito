@@ -280,7 +280,7 @@ def _private_descriptor(api: _Win32) -> Iterator[C.c_void_p]:
 
 def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
                    create: bool, descriptor: C.c_void_p | None,
-                   access: int = 0x001F01FF) -> int:
+                   access: int = 0x001F01FF, open_if: bool = False) -> int:
     ntdll = getattr(C, "WinDLL")("ntdll", use_last_error=True)
     nt_create = _bind(
         ntdll, "NtCreateFile", W.LONG, C.POINTER(C.c_void_p), W.ULONG,
@@ -300,13 +300,18 @@ def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
     # reparse point. FILE_CREATE is exclusive and FILE_OPEN never creates.
     # Synchronous handle, read/write sharing only (no delete sharing).
     flags = 0x00200020 | (0x00000001 if directory else 0x00000040)
-    disposition = 2 if create else 1
+    # FILE_OPEN_IF never overwrites an existing file. Restrict this mode
+    # to the dedicated sentinel caller; an existing ACL is never repaired.
+    _require(not open_if or (not create and not directory and descriptor is not None),
+             "invalid_open_disposition")
+    disposition = 3 if open_if else (2 if create else 1)
+    expected_information = (1, 2) if open_if else ((2,) if create else (1,))
     status = nt_create(C.byref(handle), access, C.byref(attributes),
                        C.byref(io_status), None, 0x80, 3, disposition,
                        flags, None, 0)
     value = handle.value
     if (status != 0 or value is None or value == C.c_void_p(-1).value
-            or io_status.information != (2 if create else 1)):
+            or io_status.information not in expected_information):
         if value and value != C.c_void_p(-1).value:
             api.close(value)
         raise WindowsPrivateStateError("child_open_failed")
@@ -334,16 +339,18 @@ def open_windows_private_child(
 @contextmanager
 def _open_private_child(
     parent: int, name: str, *, directory: bool, create: bool, access: int,
+    open_if: bool = False,
 ) -> Iterator[tuple[int, WindowsPrivateHandleEvidence]]:
     _child_name(name)
     if type(directory) is not bool or type(create) is not bool:
         raise ValueError("directory and create must be booleans")
     before = inspect_windows_private_handle(parent, directory=True)
     api = _Win32()
-    if create:
+    if create or open_if:
         with _private_descriptor(api) as descriptor:
             handle = _relative_open(api, parent, name, directory=directory,
-                                    create=True, descriptor=descriptor, access=access)
+                                    create=create, descriptor=descriptor, access=access,
+                                    open_if=open_if)
     else:
         handle = _relative_open(api, parent, name, directory=directory,
                                 create=False, descriptor=None, access=access)
@@ -358,21 +365,26 @@ def _open_private_child(
 
 @contextmanager
 def try_windows_private_lock(
-    parent: int, name: str,
+    parent: int, name: str, *, initialize: bool = False,
 ) -> Iterator[WindowsPrivateHandleEvidence]:
     """Acquire an immediate exclusive byte-range lock on an existing child.
 
-    The dedicated sentinel must have been created separately in a trusted
-    private namespace. Never create, truncate, replace or remove it here.
+    By default the sentinel must already exist. Explicit initialize=True
+    permits native create-or-open under the verified private parent, with
+    owner-only creation ACL and no overwrite, repair, truncation or removal.
+    The same verified handle is held from opening through lock release.
+    Initialization also refuses a nonempty sentinel without changing it.
     Hold the same parent throughout and use the same sentinel for all
     participating processes. This does not prove exclusive use of a service
     or exclude nonparticipants from operating on other files.
     """
+    if type(initialize) is not bool:
+        raise ValueError("initialize must be a boolean")
     # FILE_GENERIC_READ | FILE_GENERIC_WRITE, without DELETE. Full access
     # includes DELETE and is incompatible with another no-delete-share handle.
     # Keep no-delete sharing, so the sentinel cannot be replaced while held.
     with _open_private_child(parent, name, directory=False, create=False,
-                             access=0x0012019F) as (handle, evidence):
+                             access=0x0012019F, open_if=initialize) as (handle, evidence):
         api = _Win32()
         # LockFile on our synchronous child handle never waits for a competing
         # lock; locking a byte beyond EOF is valid and does not extend the file.
@@ -384,6 +396,11 @@ def try_windows_private_lock(
         try:
             _require(inspect_windows_private_handle(handle, directory=False) == evidence,
                      "namespace_identity_unknown")
+            if initialize:
+                info = _FileInfo()
+                _require(api.file_info(handle, C.byref(info)), "identity_unknown")
+                _require(info.size_high == 0 and info.size_low == 0,
+                         "sentinel_not_empty")
             yield evidence
         finally:
             _require(api.unlock_file(handle, 0, 0, 1, 0), "lock_release_failed")
