@@ -613,6 +613,10 @@ def _namespace_directory(api: _Win32, handle: int) -> WindowsPrivateHandleEviden
     return WindowsPrivateHandleEvidence(int(info.volume), index, True)
 
 
+def _close_root_handle(api: _Win32, handle: int) -> None:
+    _require(api.close(handle), "root_close_failed")
+
+
 def _drive_root(api: _Win32, drive: str) -> int:
     kernel = getattr(C, "WinDLL")("kernel32", use_last_error=True)
     drive_type = _bind(kernel, "GetDriveTypeW", W.UINT, W.LPCWSTR)
@@ -675,13 +679,13 @@ def open_windows_private_root(
     _current_sid(api)
     with ExitStack() as stack:
         parent = _drive_root(api, drive)
-        stack.callback(lambda handle=parent: _require(api.close(handle), "root_close_failed"))
+        stack.callback(_close_root_handle, api, parent)
         root_evidence = _namespace_directory(api, parent)
         ancestors = [(parent, root_evidence)]
         for part in parts[:-1]:
             parent = _relative_open(api, parent, part, directory=True,
                                     create=False, descriptor=None, access=0x001000A1)
-            stack.callback(lambda handle=parent: _require(api.close(handle), "root_close_failed"))
+            stack.callback(_close_root_handle, api, parent)
             observed = _namespace_directory(api, parent)
             _require(observed.volume_serial == root_evidence.volume_serial,
                      "namespace_identity_unknown")
@@ -695,7 +699,7 @@ def open_windows_private_root(
         else:
             handle = _relative_open(api, parent, parts[-1], directory=True,
                                     create=False, descriptor=None, access=0x001201BF)
-        stack.callback(lambda: _require(api.close(handle), "root_close_failed"))
+        stack.callback(_close_root_handle, api, handle)
         evidence = inspect_windows_private_handle(handle, directory=True)
         _require(evidence.volume_serial == root_evidence.volume_serial
                  and all(_namespace_directory(api, h) == expected
