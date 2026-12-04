@@ -281,7 +281,8 @@ def _private_descriptor(api: _Win32) -> Iterator[C.c_void_p]:
 
 def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
                    create: bool, descriptor: C.c_void_p | None,
-                   access: int = 0x001F01FF, open_if: bool = False) -> int:
+                   access: int = 0x001F01FF, open_if: bool = False,
+                   share: int = 3) -> int:
     ntdll = getattr(C, "WinDLL")("ntdll", use_last_error=True)
     nt_create = _bind(
         ntdll, "NtCreateFile", W.LONG, C.POINTER(C.c_void_p), W.ULONG,
@@ -299,7 +300,8 @@ def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
     io_status, handle = _IoStatusBlock(), C.c_void_p()
     # Single component anchored to a held directory; never follow the final
     # reparse point. FILE_CREATE is exclusive and FILE_OPEN never creates.
-    # Synchronous handle, read/write sharing only (no delete sharing).
+    # Synchronous handle; sharing never permits deletion. Receipt reads
+    # narrow the default read/write sharing to read-only sharing.
     flags = 0x00200020 | (0x00000001 if directory else 0x00000040)
     # FILE_OPEN_IF never overwrites an existing file. Restrict this mode
     # to the dedicated sentinel caller; an existing ACL is never repaired.
@@ -308,7 +310,7 @@ def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
     disposition = 3 if open_if else (2 if create else 1)
     expected_information = (1, 2) if open_if else ((2,) if create else (1,))
     status = nt_create(C.byref(handle), access, C.byref(attributes),
-                       C.byref(io_status), None, 0x80, 3, disposition,
+                       C.byref(io_status), None, 0x80, share, disposition,
                        flags, None, 0)
     value = handle.value
     if (status != 0 or value is None or value == C.c_void_p(-1).value
@@ -340,7 +342,7 @@ def open_windows_private_child(
 @contextmanager
 def _open_private_child(
     parent: int, name: str, *, directory: bool, create: bool, access: int,
-    open_if: bool = False,
+    open_if: bool = False, share: int = 3,
 ) -> Iterator[tuple[int, WindowsPrivateHandleEvidence]]:
     _child_name(name)
     if type(directory) is not bool or type(create) is not bool:
@@ -351,10 +353,10 @@ def _open_private_child(
         with _private_descriptor(api) as descriptor:
             handle = _relative_open(api, parent, name, directory=directory,
                                     create=create, descriptor=descriptor, access=access,
-                                    open_if=open_if)
+                                    open_if=open_if, share=share)
     else:
         handle = _relative_open(api, parent, name, directory=directory,
-                                create=False, descriptor=None, access=access)
+                                create=False, descriptor=None, access=access, share=share)
     try:
         evidence = inspect_windows_private_handle(handle, directory=directory)
         after = inspect_windows_private_handle(parent, directory=True)
@@ -485,3 +487,44 @@ def publish_windows_private_receipt(
                  and inspect_windows_private_handle(parent, directory=True) == before,
                  "namespace_identity_unknown")
         return evidence
+
+
+def read_windows_private_receipt(
+    parent: int, name: str,
+) -> tuple[bytes, WindowsPrivateHandleEvidence]:
+    """Read exact bounded receipt bytes under a held private parent and lock.
+
+    The caller validates the schema, and must not treat bytes or object
+    identity as process ownership. No creation, repair, retirement or
+    pathname lookup occurs. Refuse overlapping ordinary write/delete handles;
+    mapped writes and same-user nonparticipants are outside this guarantee.
+    """
+    _child_name(name)
+    _require(name.endswith(".json"), "invalid_receipt_name")
+    before = inspect_windows_private_handle(parent, directory=True)
+    # FILE_GENERIC_READ with FILE_SHARE_READ only. Existing ordinary writers
+    # and deleters cannot coexist with this handle.
+    with _open_private_child(parent, name, directory=False, create=False,
+                             access=0x00120089, share=1) as (handle, evidence):
+        api = _Win32()
+        first, last = _FileInfo(), _FileInfo()
+        _require(api.file_info(handle, C.byref(first)), "identity_unknown")
+        size = (int(first.size_high) << 32) | int(first.size_low)
+        _require(0 < size <= 64 * 1024, "receipt_size_invalid")
+        kernel = getattr(C, "WinDLL")("kernel32", use_last_error=True)
+        read = _bind(kernel, "ReadFile", W.BOOL, W.HANDLE, C.c_void_p,
+                     W.DWORD, C.POINTER(W.DWORD), C.c_void_p)
+        buffer = C.create_string_buffer(size + 1)
+        count = W.DWORD()
+        _require(read(handle, buffer, size + 1, C.byref(count), None)
+                 and count.value == size, "receipt_read_failed")
+        _require(api.file_info(handle, C.byref(last)), "identity_unknown")
+        _require(first.size_high == last.size_high
+                 and first.size_low == last.size_low
+                 and first.write.dwLowDateTime == last.write.dwLowDateTime
+                 and first.write.dwHighDateTime == last.write.dwHighDateTime,
+                 "receipt_changed")
+        _require(inspect_windows_private_handle(handle, directory=False) == evidence
+                 and inspect_windows_private_handle(parent, directory=True) == before,
+                 "namespace_identity_unknown")
+        return buffer.raw[:size], evidence

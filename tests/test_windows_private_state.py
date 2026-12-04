@@ -13,6 +13,7 @@ from modelito._windows_private_state import (
     inspect_windows_private_handle,
     open_windows_private_child,
     publish_windows_private_receipt,
+    read_windows_private_receipt,
     try_windows_private_lock,
 )
 
@@ -579,5 +580,89 @@ def test_native_receipt_failure_before_rename_never_publishes(native, tmp_path, 
         assert len(leftovers) == 1
         with open_windows_private_child(parent, leftovers[0].name, directory=False):
             pass
+    finally:
+        assert close(parent)
+
+
+@pytest.mark.parametrize("name", ["../receipt.json", "a:stream.json", "receipt.tmp", "NUL.json"])
+def test_receipt_read_rejects_invalid_name(name):
+    with pytest.raises(WindowsPrivateStateError, match="invalid_"):
+        read_windows_private_receipt(1, name)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="non-Windows capability check")
+def test_receipt_read_unavailable_without_native_platform():
+    with pytest.raises(WindowsPrivateStateError, match="unsupported_platform"):
+        read_windows_private_receipt(1, "receipt.json")
+
+
+@windows
+@pytest.mark.parametrize("body", [b'{"operation_id":"example"}\n', b"x" * 65536])
+def test_native_receipt_read_preserves_bytes_and_identity(native, tmp_path, body):
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            evidence = publish_windows_private_receipt(parent, "receipt.json", body)
+            assert read_windows_private_receipt(parent, "receipt.json") == (body, evidence)
+        assert (path / "receipt.json").read_bytes() == body
+    finally:
+        assert close(parent)
+
+
+@windows
+@pytest.mark.parametrize("body", [b"", b"x" * 65537])
+def test_native_receipt_read_rejects_invalid_size_without_mutation(native, tmp_path, body):
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    try:
+        child = fixture(path / "receipt.json")
+        assert close(child)
+        (path / "receipt.json").write_bytes(body)
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            with pytest.raises(WindowsPrivateStateError, match="receipt_size_invalid"):
+                read_windows_private_receipt(parent, "receipt.json")
+        assert (path / "receipt.json").read_bytes() == body
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_receipt_read_refuses_missing_broad_and_hard_link(native, tmp_path):
+    sid, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            with pytest.raises(WindowsPrivateStateError, match="child_open_failed"):
+                read_windows_private_receipt(parent, "missing.json")
+            assert not (path / "missing.json").exists()
+            child = fixture(path / "broad.json", dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
+            assert close(child)
+            with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+                read_windows_private_receipt(parent, "broad.json")
+            publish_windows_private_receipt(parent, "original.json", b"original")
+            os.link(path / "original.json", path / "linked.json")
+            with pytest.raises(WindowsPrivateStateError, match="hard_link"):
+                read_windows_private_receipt(parent, "linked.json")
+        assert os.path.samefile(path / "original.json", path / "linked.json")
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_receipt_read_refuses_overlapping_writer(native, tmp_path):
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            evidence = publish_windows_private_receipt(parent, "receipt.json", b"original")
+            with (path / "receipt.json").open("r+b"):
+                with pytest.raises(WindowsPrivateStateError, match="child_open_failed"):
+                    read_windows_private_receipt(parent, "receipt.json")
+            assert read_windows_private_receipt(parent, "receipt.json") == (b"original", evidence)
     finally:
         assert close(parent)
