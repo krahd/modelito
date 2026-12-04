@@ -289,6 +289,22 @@ def _windows_start_directory(manager, *, create=False):
 
 
 @contextmanager
+def _windows_observation_directory(manager, *, create=False):
+    """Read-only native candidate; absence is distinct from an unsafe root."""
+    if os.name != "nt" or create is not False:
+        _raise("unsupported_permissions")
+    with ExitStack() as stack:
+        try:
+            handle, _ = stack.enter_context(open_windows_private_root(
+                str(manager.state_dir), read_only=True,
+            ))
+        except WindowsPrivateObjectAbsent:
+            yield None
+        else:
+            yield _WindowsLifecycleState(handle)
+
+
+@contextmanager
 def _windows_lock(manager, directory, deadline, token):
     # Retry only observed native lock contention, using the existing lifecycle
     # budget. Never retry an initialization collision, ACL or release failure.
@@ -486,10 +502,15 @@ def _observe(manager, directory, resolved, deadline, token, *, actual_peer=None)
 
 
 def inspect_ownership(manager: RuntimeManager, *, timeout, cancellation):
+    return _inspect_ownership(manager, timeout=timeout, cancellation=cancellation,
+                             directory_context=_directory)
+
+
+def _inspect_ownership(manager: RuntimeManager, *, timeout, cancellation, directory_context):
     deadline, token = _arguments(manager, timeout, cancellation)
     try:
         resolved, _ = _target(manager, deadline, token)
-        with _directory(manager) as directory:
+        with directory_context(manager) as directory:
             result = _observe(manager, directory, resolved, deadline, token)
         _remaining(deadline, token)
         return result
@@ -502,6 +523,11 @@ def inspect_ownership(manager: RuntimeManager, *, timeout, cancellation):
 
 
 def inspect_lifecycle(manager: RuntimeManager, *, timeout, cancellation):
+    return _inspect_lifecycle(manager, timeout=timeout, cancellation=cancellation,
+                             directory_context=_directory)
+
+
+def _inspect_lifecycle(manager: RuntimeManager, *, timeout, cancellation, directory_context):
     deadline, token = _arguments(manager, timeout, cancellation)
     identity = manager.provider, manager.endpoint, manager.application_id
     inspection = RuntimeInspection(*identity)
@@ -534,7 +560,7 @@ def inspect_lifecycle(manager: RuntimeManager, *, timeout, cancellation):
     )
     try:
         _remaining(deadline, token)
-        with _directory(manager) as directory:
+        with directory_context(manager) as directory:
             ownership = _observe(
                 manager, directory, resolved, deadline, token,
                 actual_peer=peers[0] if len(peers) == 1 else None,
@@ -784,13 +810,18 @@ def _start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout, d
 
 
 def stop(manager: RuntimeManager, *, timeout, cancellation):
+    return _stop(manager, timeout=timeout, cancellation=cancellation,
+                directory_context=_directory)
+
+
+def _stop(manager: RuntimeManager, *, timeout, cancellation, directory_context):
     deadline, token = _arguments(manager, timeout, cancellation)
     result = RuntimeStopResult(manager.provider, manager.endpoint, manager.application_id, "failed")
     try:
         resolved, _ = _target(manager, deadline, token)
         peers: list[tuple[Any, ...]] = []
         inspection = manager._inspect(None, deadline, token, resolved_addresses=resolved, on_connection=peers.append)
-        with _directory(manager) as directory:
+        with directory_context(manager) as directory:
             ownership = _observe(
                 manager, directory, resolved, deadline, token,
                 actual_peer=peers[0] if len(peers) == 1 else None,
