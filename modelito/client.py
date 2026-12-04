@@ -11,17 +11,33 @@ Unified Client interface for all providers.
 
 from __future__ import annotations
 from dataclasses import is_dataclass
+from copy import deepcopy
+from inspect import getattr_static
 import json
 import os
 import platform
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Type, Union, cast
 from .config import load_config
-from .provider_registry import get_provider, list_embedders, list_providers
+from .provider_registry import (
+    get_provider,
+    list_embedders,
+    list_providers,
+    supports_typed_chat,
+)
 from .provider import MessageInput, Provider
-from .messages import Response
+from .messages import (
+    ChatOptions,
+    Response,
+    validate_chat_messages,
+    validate_typed_response,
+)
+from .exceptions import ModelitoConfigurationError, ModelitoUnsupportedCapabilityError
 from .model_metadata import get_model_metadata
 from .normalization import normalize_metadata
 from .probes import probe_ollama_status, probe_omlx_status
+
+
+_UNSET = object()
 
 
 class Client:
@@ -37,6 +53,10 @@ class Client:
         prefer: Optional[Iterable[str]] = None,
         **kwargs,
     ):
+        # Retain caller intent before registry filtering or legacy defaults.
+        self._has_explicit_strict = "strict" in kwargs
+        self._explicit_strict = kwargs.get("strict")
+        self._unapplied_provider_configuration = False
         profile_path = kwargs.pop("profile_path", None)
         provider_env_var = str(kwargs.pop("provider_env_var", "MODELITO_PROVIDER"))
         remote_provider_env_var = str(
@@ -64,6 +84,9 @@ class Client:
             self.provider = resolved_provider
         else:
             self.provider = provider
+            self._unapplied_provider_configuration = bool(set(kwargs) - {"strict"}) or (
+                model is not None and model != getattr(provider, "model", None)
+            )
         self.model = model or getattr(self.provider, "model", None)
 
     @staticmethod
@@ -347,12 +370,57 @@ class Client:
         self,
         messages: Iterable[MessageInput],
         settings: Optional[Dict[str, Any]] = None,
+        *,
+        options: Optional[ChatOptions] = None,
     ) -> Response:
         """Return a full :class:`~modelito.messages.Response` with metadata.
 
-        Delegates to ``provider.chat()`` when available; otherwise wraps
-        ``summarize()`` in a minimal ``Response``.
+        Omitting options preserves legacy chat/summarize dispatch. Supplying
+        ChatOptions selects the explicitly advertised strict typed surface.
         """
+        if options is not None:
+            if not isinstance(options, ChatOptions):
+                raise ModelitoConfigurationError("options must be ChatOptions or None")
+            explicit_strict = getattr_static(
+                self.provider, "_modelito_explicit_strict", _UNSET
+            )
+            configurations = [explicit_strict]
+            if self._has_explicit_strict:
+                configurations.append(self._explicit_strict)
+            for configured in configurations:
+                if configured is not _UNSET and configured is not True:
+                    raise ModelitoConfigurationError(
+                        "Typed chat conflicts with explicit non-strict configuration"
+                    )
+            ignored_configuration = getattr_static(
+                self.provider, "_modelito_ignored_constructor_kwargs", ()
+            )
+            if self._unapplied_provider_configuration or ignored_configuration:
+                raise ModelitoConfigurationError(
+                    "Typed chat cannot honour unapplied provider configuration"
+                )
+            if not supports_typed_chat(self.provider):
+                raise ModelitoUnsupportedCapabilityError(
+                    "Provider does not advertise strict typed chat"
+                )
+            method = getattr(self.provider, "chat_typed", None)
+            if not callable(method):
+                raise ModelitoUnsupportedCapabilityError(
+                    "Provider has no strict typed chat implementation"
+                )
+            validated_messages = validate_chat_messages(messages)
+            if settings is not None and not isinstance(settings, dict):
+                raise ModelitoConfigurationError(
+                    "settings must be a dictionary or None"
+                )
+            try:
+                copied_settings = deepcopy(settings)
+            except Exception:
+                raise ModelitoConfigurationError(
+                    "settings cannot be copied safely"
+                ) from None
+            response = method(validated_messages, copied_settings, options=options)
+            return validate_typed_response(response, options)
         if hasattr(self.provider, "chat"):
             return cast(Any, self.provider).chat(messages, settings)
         text = self.summarize(messages, settings)

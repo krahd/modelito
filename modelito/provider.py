@@ -21,7 +21,7 @@ from typing import (
     runtime_checkable,
 )
 
-from .messages import Message, Response
+from .messages import ChatOptions, Message, Response
 
 
 class OpenAIMessageDict(TypedDict):
@@ -97,6 +97,26 @@ class ChatProvider(Protocol):
         self,
         messages: Iterable[MessageInput],
         settings: Optional[Dict[str, Any]] = None,
+    ) -> Response: ...
+
+
+@runtime_checkable
+class TypedChatProvider(Protocol):
+    """Explicit, opt-in strict chat capability, separate from legacy chat.
+
+    Adapters must advertise the class/instance marker directly; forwarding
+    another provider's marker through __getattr__ does not opt a wrapper in.
+    Each call performs at most one generation attempt.
+    """
+
+    supports_typed_chat: bool
+
+    def chat_typed(
+        self,
+        messages: Iterable[MessageInput],
+        settings: Optional[Dict[str, Any]] = None,
+        *,
+        options: ChatOptions,
     ) -> Response: ...
 
 
