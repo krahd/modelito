@@ -107,7 +107,7 @@ def response_body():
 
 
 @contextmanager
-def wire(monkeypatch, *, status=200, body=None, mode=None):
+def wire(monkeypatch, *, status=200, body=None, mode=None, request_id=None):
     requests = []
     entered = threading.Event()
     released = threading.Event()
@@ -124,6 +124,8 @@ def wire(monkeypatch, *, status=200, body=None, mode=None):
             if status in (301, 302, 307, 308):
                 self.send_header("Location", "/redirected")
             self.send_header("Content-Type", "application/json")
+            if request_id is not None:
+                self.send_header("x-request-id", request_id)
             self.send_header("Content-Length", str(len(content) + (20 if mode == "short" else 0)))
             self.end_headers()
             try:
@@ -199,3 +201,63 @@ def test_response_size_limit(monkeypatch):
         with pytest.raises(ModelitoBadResponseError):
             request()
         assert len(requests) == 1
+
+
+def test_reported_controls_and_request_id_are_distinct_from_requested(monkeypatch):
+    body = response_body()
+    body.update(store=False, background=False, truncation="disabled",
+                max_output_tokens=80, temperature=None,
+                reasoning={"effort": "medium", "summary": "detailed", "other": "private"})
+    with wire(monkeypatch, body=json.dumps(body).encode(), request_id="req_fixture123"):
+        response = request(settings={**SETTINGS, "reasoning": {"effort": "low", "summary": "auto"}})
+    assert response.request_id == "req_fixture123"
+    assert response.adapter_version == "responses-http-v1"
+    requested = response.provider_metadata["requested_controls"]
+    reported = response.provider_metadata["reported_controls"]
+    assert requested["reasoning"] == {"effort": "low", "summary": "auto"}
+    assert reported["reasoning"] == {"effort": "medium", "summary": "detailed"}
+    assert requested["max_output_tokens"] == 100 and reported["max_output_tokens"] == 80
+    assert reported["temperature"] is None
+    assert "stream" not in reported
+    assert "private" not in repr(reported)
+
+
+@pytest.mark.parametrize("controls", [
+    {"store": True}, {"background": True}, {"stream": True},
+    {"truncation": "auto"}, {"max_output_tokens": 101},
+    {"max_output_tokens": True}, {"temperature": False},
+    {"reasoning": []}, {"reasoning": {"effort": "secret"}},
+])
+def test_conflicting_or_malformed_reported_controls_are_not_success(monkeypatch, controls):
+    body = response_body()
+    body.update(controls)
+    with wire(monkeypatch, body=json.dumps(body).encode()) as (requests, _):
+        with pytest.raises(ModelitoBadResponseError) as error:
+            request()
+        assert "secret" not in str(error.value)
+        assert len(requests) == 1
+
+
+def test_unreported_controls_and_untrusted_request_id_are_not_invented(monkeypatch):
+    with wire(monkeypatch, request_id="private header value"):
+        response = request()
+    assert response.request_id is None
+    assert response.provider_metadata["reported_controls"] == {}
+
+
+def test_explicit_storage_selection_is_transmitted_without_change(monkeypatch):
+    body = response_body()
+    body["store"] = True
+    with wire(monkeypatch, body=json.dumps(body).encode()) as (requests, _):
+        response = request(settings={**SETTINGS, "store": True})
+    assert requests[0][2]["store"] is True
+    assert response.provider_metadata["reported_controls"]["store"] is True
+
+
+def test_direct_transport_ignores_ambient_proxy(monkeypatch):
+    from modelito import _http_deadline
+    monkeypatch.setattr(_http_deadline, "_PROXIES", {"http": "http://127.0.0.1:1"})
+    monkeypatch.setattr("urllib.request.proxy_bypass", lambda *a: False)
+    with wire(monkeypatch) as (requests, _):
+        assert request().status == "completed"
+    assert len(requests) == 1

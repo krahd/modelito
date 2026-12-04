@@ -57,3 +57,14 @@ no configurable origin or proxy support in this candidate.
 No provider capability is registered yet. No paid request, actual account
 permission check or real hosted acceptance has been performed. Public Client
 dispatch and BatLLM cloud consent remain subsequent separate work.
+
+Requested controls and provider-reported values are retained separately in
+non-raw response metadata; missing or null values do not establish effective
+settings. A reported change to the fixed storage/background/truncation
+controls or an increased token budget invalidates the result, but cannot
+undo an already delivered request. The reported reasoning and sampling
+controls remain distinct from those requested. A narrowly validated
+`x-request-id` may be retained; other transport headers are discarded.
+The request-ID header is documented at
+https://developers.openai.com/api/reference/overview.
+The Windows regression workflow includes these request and output fixtures.

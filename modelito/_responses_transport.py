@@ -5,6 +5,8 @@ from __future__ import annotations
 import http.client
 import json
 import math
+import re
+import threading
 import time
 from typing import Any, Iterable
 from urllib.error import HTTPError, URLError
@@ -91,6 +93,51 @@ def _http_failure(status: int) -> ModelitoProviderError:
     return ModelitoProviderError(f"Responses API {category} (HTTP {status})")
 
 
+def _control_evidence(payload: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    """Report requested versus provider-reported controls without inference.
+
+    Contradictions of fixed safety controls or an increased output budget
+    invalidate the result. Missing/null evidence is not a verified setting.
+    """
+    names = ("store", "background", "stream", "truncation", "max_output_tokens",
+             "temperature", "top_p", "reasoning")
+    requested = {name: payload[name] for name in names if name in payload}
+    reported: dict[str, Any] = {}
+    for name in names:
+        if name not in body:
+            continue
+        value = body[name]
+        if value is None:
+            reported[name] = None
+            continue
+        if name in ("store", "background", "stream"):
+            valid = type(value) is bool and value is payload[name]
+        elif name == "truncation":
+            valid = value == "disabled"
+        elif name == "max_output_tokens":
+            valid = type(value) is int and 0 < value <= payload[name]
+        elif name in ("temperature", "top_p"):
+            valid = type(value) in (int, float) and 0 <= value <= (2 if name == "temperature" else 1)
+        else:
+            valid = isinstance(value, dict)
+            if valid:
+                selected = {}
+                for field, allowed in (
+                    ("effort", ("none", "minimal", "low", "medium", "high", "xhigh", "max")),
+                    ("summary", ("auto", "concise", "detailed")),
+                    ("mode", ("standard", "pro")),
+                ):
+                    if field in value:
+                        if value[field] is not None and value[field] not in allowed:
+                            raise ModelitoBadResponseError("Responses API reported unsupported control evidence")
+                        selected[field] = value[field]
+                value = selected
+        if not valid:
+            raise ModelitoBadResponseError("Responses API reported invalid or conflicting controls")
+        reported[name] = value
+    return {"requested_controls": requested, "reported_controls": reported}
+
+
 def request_responses(
     messages: Iterable[Any], *, model: str, api_key: str,
     settings: dict[str, Any] | None, options: ChatOptions, timeout: float,
@@ -107,7 +154,7 @@ def request_responses(
     if type(timeout) not in (int, float):
         raise ModelitoConfigurationError("Timeout must be finite and positive")
     try:
-        valid_timeout = math.isfinite(timeout) and timeout > 0
+        valid_timeout = math.isfinite(timeout) and 0 < timeout <= threading.TIMEOUT_MAX
     except OverflowError:
         valid_timeout = False
     if not valid_timeout:
@@ -141,6 +188,7 @@ def request_responses(
                 raise _http_failure(response.status)
             if response.headers.get_content_type() != "application/json":
                 raise ModelitoBadResponseError("Responses API returned a non-JSON response")
+            request_ids = response.headers.get_all("x-request-id", [])
             body = response.read(_MAX_RESPONSE_BYTES + 1)
             if len(body) > _MAX_RESPONSE_BYTES or response.length not in (None, 0):
                 raise ModelitoBadResponseError("Responses API body exceeds limit or is incomplete")
@@ -163,5 +211,12 @@ def request_responses(
     except (ValueError, UnicodeError, RecursionError, OverflowError):
         raise ModelitoBadResponseError("Responses API returned invalid JSON") from None
     result = parse_responses_output(decoded, requested_model=model, options=options)
+    result.provider_metadata.update(_control_evidence(payload, decoded))
+    if len(request_ids) == 1:
+        candidate = request_ids[0]
+        # Do not copy arbitrary header text or an echoed credential.
+        if candidate != api_key and re.fullmatch(r"req_[A-Za-z0-9_-]{1,128}", candidate):
+            result.request_id = candidate
+    result.adapter_version = "responses-http-v1"
     remaining()
     return result
