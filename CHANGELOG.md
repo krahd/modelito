@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Add read-only runtime inspection and explicit model preparation at one
+  endpoint. Preserve unknown installation/ownership/readiness states, reject
+  known remote aliases before warming, and verify one no-prompt warm-up within
+  a shared deadline. Reject truncated declared HTTP bodies before accepting
+  valid-looking JSON prefixes.
+
 - Repair cross-platform explicit HTTP cancellation using bounded nonblocking
   socket waits, preserving partial writes and TLS/proxy handling without
   request replay. Legacy calls without a cancellation token retain their

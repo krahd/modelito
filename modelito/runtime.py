@@ -1,14 +1,13 @@
-"""Explicit native Ollama downloads and endpoint-bound inventory.
+"""Explicit native Ollama inspection, preparation, downloads and inventory.
 
-This initial runtime facade implements only download and inventory. It does not
-install software, launch processes, select models, or manage process ownership.
-Legacy administration helpers retain their existing behaviour.
+This facade never installs software, launches processes, selects models, or
+manages process ownership. Legacy helpers retain their existing behaviour.
 """
 
 from __future__ import annotations
 
-from collections.abc import Generator, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Generator, Iterator
+from dataclasses import dataclass, field, replace
 import json
 import math
 from os import PathLike
@@ -33,14 +32,19 @@ __all__ = [
     "DownloadOperation",
     "DownloadProgress",
     "InstalledModel",
+    "PreparedModel",
     "RuntimeCancelledError",
     "RuntimeDownloadError",
+    "RuntimeFailure",
+    "RuntimeInspection",
     "RuntimeManager",
+    "RuntimeOperationError",
 ]
 
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]*\Z")
 _MAX_EVENT_BYTES = 1024 * 1024
 _MAX_INVENTORY_BYTES = 8 * 1024 * 1024
+_MAX_INSPECTION_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,59 @@ class InstalledModel:
     size_bytes: int | None = None
     remote_model: str | None = None
     remote_host: str | None = None
+
+
+@dataclass(frozen=True)
+class RuntimeFailure:
+    """A content-free failure and an action for the caller to choose explicitly."""
+
+    code: str
+    message: str
+    action: str
+    status_code: int | None = None
+
+
+@dataclass(frozen=True)
+class RuntimeInspection:
+    """Read-only protocol and optional model-presence evidence at one endpoint.
+
+    None means unknown, not false. A valid version response is protocol
+    consistency evidence, not authentication of the server or its model files.
+    Installation, ownership and model readiness are not probed by this method.
+    """
+
+    provider: str
+    endpoint: str
+    application_id: str
+    model: str | None = None
+    reachable: bool | None = None
+    verified_runtime: bool | None = None
+    version: str | None = None
+    model_present: bool | None = None
+    installed_model: InstalledModel | None = None
+    failure: RuntimeFailure | None = None
+    installed: bool | None = field(default=None, init=False)
+    ownership: Literal["unknown"] = field(default="unknown", init=False)
+    model_ready: bool | None = field(default=None, init=False)
+
+
+@dataclass(frozen=True)
+class PreparedModel:
+    """An observed successful warm-up, not a promise of future availability.
+
+    The selected endpoint reported a unique inventory entry without known
+    remote-alias metadata and completed one no-prompt warm-up. This does not
+    authenticate local weights, reserve the runtime, or establish ownership.
+    """
+
+    provider: str
+    endpoint: str
+    application_id: str
+    model: str
+    installed_model: InstalledModel
+    version: str
+    ready: bool = field(default=True, init=False)
+    keep_alive: Literal["30m"] = field(default="30m", init=False)
 
 
 @dataclass(frozen=True)
@@ -116,6 +173,10 @@ class RuntimeDownloadError(LLMProviderError):
         self.status_code = status_code
 
 
+# Preserve the original exception identity and existing consumer catch clauses.
+RuntimeOperationError = RuntimeDownloadError
+
+
 class RuntimeCancelledError(RuntimeDownloadError):
     """Client cancellation; whether the server stopped is unknown."""
 
@@ -150,6 +211,84 @@ def _remaining(deadline: float, cancellation: CancellationToken) -> float:
             "Runtime operation deadline exceeded", code="timeout"
         )
     return value
+
+
+def _cancellation(value: CancellationToken | None) -> CancellationToken:
+    if value is not None and not isinstance(value, CancellationToken):
+        raise ValueError("cancellation must be a CancellationToken or None")
+    return value if value is not None else CancellationToken()
+
+
+def _failure(error: RuntimeDownloadError) -> RuntimeFailure:
+    messages = {
+        "connection": (
+            "The connection to the configured Ollama endpoint failed.",
+            "Check the endpoint and network connection; start Ollama explicitly if needed.",
+        ),
+        "timeout": (
+            "The runtime operation exceeded its total deadline.",
+            "Inspect the endpoint again before explicitly attempting another operation.",
+        ),
+        "protocol": (
+            "The endpoint returned an invalid Ollama protocol response.",
+            "Check that the configured endpoint serves the expected Ollama API.",
+        ),
+        "http": (
+            "The endpoint rejected the runtime request.",
+            "Check endpoint access and server status before explicitly trying again.",
+        ),
+        "provider": (
+            "Ollama reported a runtime failure.",
+            "Inspect the selected model and server diagnostics before explicitly trying again.",
+        ),
+        "model_missing": (
+            "The selected model is absent from this endpoint's inventory.",
+            "Select an installed model or explicitly download the selected model.",
+        ),
+        "model_ambiguous": (
+            "The selected model is not unique in this endpoint's inventory.",
+            "Resolve the inventory ambiguity before preparing the selected model.",
+        ),
+        "remote_model": (
+            "The selected entry is a remote model alias.",
+            "Select a local model; remote or cloud preparation requires a separate explicit flow.",
+        ),
+        "unverified": (
+            "The selected model's warm-up could not be verified.",
+            "Inspect the selected model and endpoint before explicitly preparing it again.",
+        ),
+    }
+    message, action = messages.get(
+        error.code,
+        (
+            "The runtime operation failed.",
+            "Inspect the endpoint before explicitly trying again.",
+        ),
+    )
+    return RuntimeFailure(error.code, message, action, error.status_code)
+
+
+def _verify_warmup(native: dict[str, Any], model: str) -> None:
+    """Keep the legacy empty-answer load contract without promoting failures."""
+    if native.get("done") is not True:
+        raise RuntimeOperationError("Ollama warm-up is incomplete", code="unverified")
+    actual = _optional_string(native, "model")
+    if actual is None or _canonical_model(actual) != _canonical_model(model):
+        raise RuntimeOperationError("Ollama warm-up model mismatch", code="unverified")
+    if any(
+        key in native
+        for key in ("message", "tool_calls", "images", "choices", "candidates")
+    ):
+        raise _protocol("Ollama warm-up returned unsupported channels")
+    for key in ("response", "thinking"):
+        if key in native and not isinstance(native[key], str):
+            raise _protocol("Ollama warm-up returned malformed text")
+    # Older documented generate load responses omit the reason. Explicit
+    # unload/length/tool/unknown outcomes cannot establish successful loading.
+    if "done_reason" in native and native["done_reason"] not in ("load", "stop"):
+        raise RuntimeOperationError(
+            "Ollama warm-up has an unsuccessful outcome", code="unverified"
+        )
 
 
 def _model(value: Any) -> str:
@@ -446,9 +585,8 @@ class DownloadOperation(Iterator[DownloadEvent]):
 class RuntimeManager:
     """An explicit endpoint and application identity; construction has no I/O.
 
-    Only native Ollama inventory and downloads are implemented here. ``state_dir``
-    is reserved for subsequent ownership operations and is not created or read.
-    A local executable is neither discovered nor required for these operations.
+    ``state_dir`` is reserved for subsequent ownership operations and is not
+    created or read. A local executable is neither discovered nor required.
     """
 
     def __init__(
@@ -520,6 +658,142 @@ class RuntimeManager:
         """Prepare one pull; network work starts on iteration, never on construction."""
         return DownloadOperation(self, _model(model), _timeout(timeout), cancellation)
 
+    def inspect(
+        self,
+        model: str | None = None,
+        *,
+        timeout: float = 5.0,
+        cancellation: CancellationToken | None = None,
+    ) -> RuntimeInspection:
+        """Read version and optional inventory once, without warming or launching.
+
+        Operational failures are returned as structured evidence. Cancellation
+        raises RuntimeCancelledError; invalid arguments raise ValueError before
+        network work. Model presence never establishes model readiness.
+        """
+        selected = _model(model) if model is not None else None
+        deadline = time.monotonic() + _timeout(timeout)
+        return self._inspect(selected, deadline, _cancellation(cancellation))
+
+    def _inspect(
+        self, model: str | None, deadline: float, cancellation: CancellationToken
+    ) -> RuntimeInspection:
+        snapshot = RuntimeInspection(
+            self.provider, self.endpoint, self.application_id, model=model
+        )
+
+        def received_response() -> None:
+            nonlocal snapshot
+            snapshot = replace(snapshot, reachable=True)
+
+        try:
+            data = self._request_object(
+                "/api/version",
+                deadline,
+                cancellation,
+                limit=_MAX_INSPECTION_BYTES,
+                on_response=received_response,
+            )
+            version = _optional_string(data, "version")
+            if version is None:
+                raise _protocol("Ollama version response has no version")
+            snapshot = replace(
+                snapshot, reachable=True, verified_runtime=True, version=version
+            )
+            if model is not None:
+                models = self._list_models(deadline, cancellation)
+                matching = [
+                    item
+                    for item in models
+                    if _canonical_model(item.name) == _canonical_model(model)
+                ]
+                snapshot = replace(snapshot, model_present=bool(matching))
+                if not matching:
+                    raise RuntimeOperationError(
+                        "Selected model is absent", code="model_missing"
+                    )
+                if len(matching) != 1:
+                    raise RuntimeOperationError(
+                        "Selected model is ambiguous", code="model_ambiguous"
+                    )
+                snapshot = replace(snapshot, installed_model=matching[0])
+            _remaining(deadline, cancellation)
+            return snapshot
+        except Exception as exc:
+            error = _map_error(exc)
+            if isinstance(error, RuntimeCancelledError):
+                raise error from None
+            if snapshot.verified_runtime is None:
+                if error.code in {"http", "protocol", "provider"}:
+                    snapshot = replace(snapshot, reachable=True)
+                elif error.code == "connection" and snapshot.reachable is None:
+                    snapshot = replace(snapshot, reachable=False)
+                if error.code == "protocol":
+                    snapshot = replace(snapshot, verified_runtime=False)
+            return replace(snapshot, failure=_failure(error))
+
+    def prepare(
+        self,
+        model: str,
+        *,
+        timeout: float = 120.0,
+        cancellation: CancellationToken | None = None,
+    ) -> PreparedModel:
+        """Explicitly warm one installed model with a single no-prompt request.
+
+        Version, inventory and warm-up share one deadline and cancellation
+        token. Known remote aliases are rejected before warming. There is no
+        download, process launch, retry, alternate endpoint or readiness cache.
+        The legacy keep_alive='30m' policy is preserved explicitly.
+        """
+        selected = _model(model)
+        deadline = time.monotonic() + _timeout(timeout)
+        token = _cancellation(cancellation)
+        try:
+            snapshot = self._inspect(selected, deadline, token)
+            if snapshot.failure is not None:
+                raise RuntimeOperationError(
+                    snapshot.failure.message,
+                    code=snapshot.failure.code,
+                    status_code=snapshot.failure.status_code,
+                )
+            installed = snapshot.installed_model
+            if installed is None or snapshot.version is None:
+                raise RuntimeOperationError(
+                    "Model inventory is unverified", code="unverified"
+                )
+            if installed.remote_model is not None or installed.remote_host is not None:
+                raise RuntimeOperationError(
+                    "Remote model preparation is unsupported", code="remote_model"
+                )
+            native = self._request_object(
+                "/api/generate",
+                deadline,
+                token,
+                payload={"model": selected, "keep_alive": "30m", "stream": False},
+                limit=_MAX_INSPECTION_BYTES,
+            )
+            _verify_warmup(native, selected)
+            _remaining(deadline, token)
+            return PreparedModel(
+                self.provider,
+                self.endpoint,
+                self.application_id,
+                selected,
+                installed,
+                snapshot.version,
+            )
+        except Exception as exc:
+            error = _map_error(exc)
+            if isinstance(error, RuntimeCancelledError):
+                raise error from None
+            failure = _failure(error)
+            raise RuntimeOperationError(
+                f"{failure.message} {failure.action}",
+                code=failure.code,
+                status_code=failure.status_code,
+            ) from None
+
     def list_models(
         self,
         *,
@@ -537,24 +811,9 @@ class RuntimeManager:
     def _list_models(
         self, deadline: float, cancellation: CancellationToken
     ) -> tuple[InstalledModel, ...]:
-        request = Request(
-            self.endpoint + "/api/tags",
-            headers={"Accept": "application/json"},
-            method="GET",
+        data = self._request_object(
+            "/api/tags", deadline, cancellation, limit=_MAX_INVENTORY_BYTES
         )
-        with urlopen(
-            request,
-            timeout=_remaining(deadline, cancellation),
-            cancellation=cancellation,
-            follow_redirects=False,
-        ) as response:
-            if response.status != 200:
-                raise _protocol("Ollama inventory requires HTTP 200")
-            body = response.read(_MAX_INVENTORY_BYTES + 1)
-            _remaining(deadline, cancellation)
-        if len(body) > _MAX_INVENTORY_BYTES:
-            raise _protocol("Ollama inventory exceeds the size limit")
-        data = _decode_object(body)
         entries = data.get("models")
         if not isinstance(entries, list):
             raise _protocol("Ollama inventory must contain a models list")
@@ -587,3 +846,60 @@ class RuntimeManager:
             )
         _remaining(deadline, cancellation)
         return tuple(result)
+
+    def _request_object(
+        self,
+        path: str,
+        deadline: float,
+        cancellation: CancellationToken,
+        *,
+        limit: int,
+        payload: dict[str, Any] | None = None,
+        on_response: Callable[[], None] | None = None,
+    ) -> dict[str, Any]:
+        """One bounded native JSON request using the existing shared transport."""
+        headers = {"Accept": "application/json"}
+        if payload is not None:
+            headers["Content-Type"] = "application/json"
+        request = Request(
+            self.endpoint + path,
+            data=(
+                json.dumps(payload, allow_nan=False).encode("utf-8")
+                if payload is not None
+                else None
+            ),
+            headers=headers,
+            method="GET" if payload is None else "POST",
+        )
+        with urlopen(
+            request,
+            timeout=_remaining(deadline, cancellation),
+            cancellation=cancellation,
+            follow_redirects=False,
+        ) as response:
+            if on_response is not None:
+                on_response()
+            if response.status != 200:
+                raise _protocol("Ollama runtime response requires HTTP 200")
+            declared_length = response.getheader("Content-Length")
+            expected_length = None
+            if declared_length is not None:
+                try:
+                    if not re.fullmatch(r"[0-9]+", declared_length.strip()):
+                        raise ValueError
+                    expected_length = int(declared_length)
+                except ValueError:
+                    raise _protocol(
+                        "Ollama returned an invalid response length"
+                    ) from None
+                if expected_length > limit:
+                    raise _protocol("Ollama runtime response exceeds the size limit")
+            body = response.read(limit + 1)
+            _remaining(deadline, cancellation)
+            if expected_length is not None and len(body) != expected_length:
+                raise _protocol("Ollama runtime response body is incomplete")
+        if len(body) > limit:
+            raise _protocol("Ollama runtime response exceeds the size limit")
+        result = _decode_object(body)
+        _remaining(deadline, cancellation)
+        return result
