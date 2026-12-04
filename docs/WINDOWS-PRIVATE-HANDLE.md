@@ -68,10 +68,20 @@ native FileDispositionInfo requests deletion on close. No pathname unlink,
 replacement, ACL repair or retry occurs. Successful disposition and handle
 closure are not independently observed namespace absence; other metadata-only
 handles may delay deletion. No process ownership inference or lifecycle
-activation follows from retirement. Native disposable-object tests are pending.
+activation follows from retirement. Native disposable-object retirement tests passed in PR #50.
 
-The remaining backend must establish the initial private directory namespace,
-integrate the lock, read, publication and guarded retirement,
+The internal root candidate now accepts a bounded literal absolute drive path,
+opens a fixed NTFS volume root (requiring its volume-GUID root identity), and
+walks existing ancestors one component at a time with no reparse traversal or
+delete sharing. Intermediate directories need not be private and are never
+created. The final directory must already have the protected owner-only ACL,
+or be explicitly exclusively created with that descriptor. All ancestors
+remain held until context exit. Unicode component lengths use UTF-16 bytes.
+UNC, device/relative paths, traversal, normalisation aliases, junctions and
+missing ancestors fail closed. This does not promise future namespace identity,
+protect against privileged or same-user nonparticipants, or establish process
+ownership. Native tests are pending. The remaining backend must integrate
+the root, lock, read, publication and guarded retirement,
 verify all handles and cleanup, and test actual native process lifecycle.
 A successful ACL observation is not authorisation for any of these operations.
 Existing POSIX paths and Windows capability refusal are unchanged.
@@ -99,3 +109,5 @@ Receipt-publication primary reference:
 Receipt-retirement primary reference:
 - https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle
 - https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_disposition_info
+
+Root primary reference: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew

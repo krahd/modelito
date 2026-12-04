@@ -13,6 +13,7 @@ from modelito._windows_private_state import (
     WindowsPrivateStateError,
     inspect_windows_private_handle,
     open_windows_private_child,
+    open_windows_private_root,
     publish_windows_private_receipt,
     read_windows_private_receipt,
     retire_windows_private_receipt,
@@ -776,3 +777,98 @@ def test_native_receipt_retirement_refuses_hard_link(native, tmp_path):
             assert os.path.samefile(path / "receipt.json", path / "linked.json")
     finally:
         assert close(parent)
+
+
+@pytest.mark.parametrize("path", [
+    "", "relative", r"C:relative", "C:\\", r"\\server\share\state",
+    r"\\?\C:\state", r"\\.\C:\state", r"C:\a\..\state", r"C:\a\.\state",
+    r"C:\a\\state", "C:\\a\\", r"C:/a", r"C:\a:stream", r"C:\CON.txt",
+    r"C:\COM¹.log", r"C:\CONIN$", r"C:\a.\state", r"C:\a \state",
+    "C:\\a\\\0", "C:\\" + "x" * 256, "C:\\" + "\ud800",
+])
+def test_private_root_refuses_ambiguous_paths(path):
+    with pytest.raises(WindowsPrivateStateError, match="invalid_root_path"):
+        with open_windows_private_root(path):
+            pytest.fail("invalid path accepted")
+
+
+def test_private_root_creation_flag_is_explicit():
+    with pytest.raises(ValueError, match="create must be a boolean"):
+        with open_windows_private_root(r"C:\private", create=1):
+            pytest.fail("implicit creation accepted")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="non-Windows capability check")
+def test_private_root_is_unavailable_without_native_platform():
+    with pytest.raises(WindowsPrivateStateError, match="unsupported_platform"):
+        with open_windows_private_root(r"C:\private"):
+            pytest.fail("root opened on unsupported platform")
+
+
+@windows
+def test_native_private_root_exclusive_creation_reopen_and_child_operations(tmp_path):
+    # A space and a non-BMP character exercise literal UTF-16 component lengths.
+    parent = tmp_path / "ordinary directory \U0001f642"
+    parent.mkdir()
+    path = parent / "private state"
+    with open_windows_private_root(str(path), create=True) as (handle, first):
+        assert inspect_windows_private_handle(handle, directory=True) == first
+        with open_windows_private_root(str(path)) as (_, second):
+            assert first == second
+        with try_windows_private_lock(handle, "lock", initialize=True):
+            body = b'{"test":true}'
+            published = publish_windows_private_receipt(handle, "test.json", body)
+            assert read_windows_private_receipt(handle, "test.json") == (body, published)
+            retire_windows_private_receipt(handle, "test.json", expected_body=body,
+                                           expected_evidence=published)
+        with pytest.raises(WindowsPrivateStateError):
+            with open_windows_private_root(str(path), create=True):
+                pytest.fail("exclusive creation reused an existing directory")
+    with open_windows_private_root(str(path)) as (_, reopened):
+        assert reopened == first
+    assert not (path / "test.json").exists()
+
+
+@windows
+def test_native_private_root_does_not_create_missing_ancestors(tmp_path):
+    path = tmp_path / "missing" / "private"
+    with pytest.raises(WindowsPrivateStateError):
+        with open_windows_private_root(str(path), create=True):
+            pytest.fail("missing ancestor created")
+    assert not path.parent.exists()
+    with pytest.raises(WindowsPrivateStateError):
+        with open_windows_private_root(str(tmp_path / "absent")):
+            pytest.fail("missing root created by read")
+    assert not (tmp_path / "absent").exists()
+
+
+@windows
+def test_native_private_root_rejects_broad_final_acl(native, tmp_path):
+    sid, fixture, close = native
+    path = tmp_path / "broad"
+    handle = fixture(path, directory=True, dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
+    assert close(handle)
+    with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+        with open_windows_private_root(str(path)):
+            pytest.fail("nonprivate final directory accepted")
+    assert path.is_dir()
+
+
+@windows
+def test_native_private_root_rejects_intermediate_and_final_junction(native, tmp_path):
+    _, fixture, close = native
+    target = tmp_path / "target"
+    handle = fixture(target, directory=True)
+    assert close(handle)
+    link = tmp_path / "junction"
+    try:
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                       check=True, capture_output=True)
+        for path, create in [(link, False), (link / "private", True)]:
+            with pytest.raises(WindowsPrivateStateError):
+                with open_windows_private_root(str(path), create=create):
+                    pytest.fail("junction accepted")
+        assert target.is_dir() and not (target / "private").exists()
+    finally:
+        if link.exists():
+            os.rmdir(link)
