@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 02:19
+Last updated: 2026-12-04 03:17
 
 ## Project purpose
 
@@ -11,6 +11,8 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+- [Runtime installation evidence candidate](docs/RUNTIME-INSTALLATION.md) separates read-only CLI discovery, explicit version verification and official user-mediated installation/update plans. A candidate or opened installer is not success; remote targets and unsupported platforms are refused. No script, installer, browser or service is started. Native installer execution, signature verification, BatLLM adoption and acceptance remain open. The first reviewed revision passed all six applicable remote checks: Python 3.10–3.12 each 1,209 passed / 5 skipped, Windows regressions 699 passed / 65 skipped, lint and actual Disk Organiser compatibility (27/27 in each environment). The follow-up adds resolved macOS GUI-link rejection and a real synthetic CLI subprocess test; its exact-head verification is tracked in PR #36.
 
 - The [local resource evidence candidate](docs/RESOURCE-ASSESSMENT.md) adds read-only host memory/disk observations, an explicitly scoped conservative comparison and four dated exact-tag Ollama catalogue estimates. No compatibility guarantee, auto-selection, installation, network request or dependency change is introduced. Eighteen isolated focused tests passed on Python 3.13, including an optional system-probe access failure. All six applicable integrated checks passed at `1e29bb91`: Python 3.10–3.12 each 1073 passed / 5 skipped, Windows regressions 628 passed, actual Disk Organiser 27 passed in each of two environments, and lint passed. Documentation build and self-hosted live integration were skipped. Consumer adoption and native evidence remain pending. This independent unit-4 slice does not replace the active lifecycle/installation work.
 
@@ -623,4 +625,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 02:19
+Last updated: 2026-12-04 03:17

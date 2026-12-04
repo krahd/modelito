@@ -1374,6 +1374,7 @@ def ollama_binary_candidates() -> List[Path]:
         candidates.extend(
             [
                 Path("/Applications/Ollama.app/Contents/Resources/ollama"),
+                Path.home() / "Applications" / "Ollama.app" / "Contents" / "Resources" / "ollama",
                 Path("/Applications/Ollama.app/Contents/MacOS/Ollama"),
                 Path("/usr/local/bin/ollama"),
                 Path("/opt/homebrew/bin/ollama"),
