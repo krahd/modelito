@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import os
 import re
 from typing import Any, Iterator
+from uuid import uuid4
 
 
 class WindowsPrivateStateError(RuntimeError):
@@ -404,3 +405,83 @@ def try_windows_private_lock(
             yield evidence
         finally:
             _require(api.unlock_file(handle, 0, 0, 1, 0), "lock_release_failed")
+
+class _RenameInformation(C.Structure):
+    _fields_ = [
+        ("replace", W.ULONG), ("root", W.HANDLE),
+        ("name_length", W.ULONG), ("name", W.WCHAR * 1),
+    ]
+
+
+def _write_receipt_bytes(handle: int, body: bytes) -> None:
+    kernel = getattr(C, "WinDLL")("kernel32", use_last_error=True)
+    write = _bind(kernel, "WriteFile", W.BOOL, W.HANDLE, C.c_void_p,
+                  W.DWORD, C.POINTER(W.DWORD), C.c_void_p)
+    flush = _bind(kernel, "FlushFileBuffers", W.BOOL, W.HANDLE)
+    written = W.DWORD()
+    buffer = C.create_string_buffer(body)
+    _require(write(handle, buffer, len(body), C.byref(written), None)
+             and written.value == len(body), "receipt_write_failed")
+    _require(flush(handle), "receipt_flush_failed")
+
+
+def _rename_receipt_exclusive(handle: int, name: str) -> None:
+    # Native FileRenameInformation, with a simple filename and NULL
+    # RootDirectory: rename the opened source within its existing directory.
+    # ReplaceIfExists is false. Neither a pathname lookup of the source nor
+    # deletion/replacement of an existing destination is permitted.
+    ntdll = getattr(C, "WinDLL")("ntdll", use_last_error=True)
+    rename = _bind(ntdll, "NtSetInformationFile", W.LONG, W.HANDLE,
+                   C.POINTER(_IoStatusBlock), C.c_void_p, W.ULONG, C.c_int)
+    encoded = name.encode("utf-16-le")
+    size = C.sizeof(_RenameInformation) + len(encoded)
+    buffer = C.create_string_buffer(size)
+    fields = C.cast(buffer, C.POINTER(_RenameInformation)).contents
+    fields.replace = 0
+    fields.root = None
+    fields.name_length = len(encoded)
+    C.memmove(C.addressof(buffer) + _RenameInformation.name.offset,
+              encoded, len(encoded))
+    status = _IoStatusBlock()
+    _require(rename(handle, C.byref(status), buffer, size, 10) == 0,
+             "receipt_publication_failed")
+
+
+def publish_windows_private_receipt(
+    parent: int, name: str, body: bytes,
+) -> WindowsPrivateHandleEvidence:
+    """Publish one bounded byte payload to a previously absent receipt name.
+
+    The caller must hold the verified parent and its dedicated interprocess
+    lock throughout, and validate the receipt schema before calling. This
+    internal primitive neither acquires a trusted root nor retires existing
+    receipts. It exclusively creates a random private temporary file, writes
+    and flushes all bytes, rechecks evidence, then renames the same handle
+    without replacement. Failure may leave a private temporary file; never
+    delete by pathname or remove a destination after uncertain publication.
+    A successful rename is atomic namespace publication, not a guarantee of
+    power-loss durability of the directory entry.
+    """
+    _child_name(name)
+    _require(name.endswith(".json"), "invalid_receipt_name")
+    if type(body) is not bytes or not 0 < len(body) <= 64 * 1024:
+        raise ValueError("Receipt body must be 1–65536 bytes")
+    before = inspect_windows_private_handle(parent, directory=True)
+    temporary = f"receipt-{uuid4().hex}.tmp"
+    # Full access includes DELETE, needed to rename the exact source handle.
+    with open_windows_private_child(parent, temporary, directory=False,
+                                    create=True) as (handle, evidence):
+        _write_receipt_bytes(handle, body)
+        api = _Win32()
+        info = _FileInfo()
+        _require(api.file_info(handle, C.byref(info)), "identity_unknown")
+        _require((int(info.size_high) << 32) | int(info.size_low) == len(body),
+                 "receipt_write_failed")
+        _require(inspect_windows_private_handle(handle, directory=False) == evidence
+                 and inspect_windows_private_handle(parent, directory=True) == before,
+                 "namespace_identity_unknown")
+        _rename_receipt_exclusive(handle, name)
+        _require(inspect_windows_private_handle(handle, directory=False) == evidence
+                 and inspect_windows_private_handle(parent, directory=True) == before,
+                 "namespace_identity_unknown")
+        return evidence
