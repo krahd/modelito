@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 06:43
+Last updated: 2026-12-04 06:50
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-- Internal [Responses output contract candidate](docs/RESPONSES-OUTPUT-CANDIDATE.md) implements bounded unit-8 payload mapping and deterministic regression fixtures. No hosted transport, advertised capability, credential use, paid inference or provider default change. Initial head `caa0b787` passed all six applicable PR checks (1,300 passed / 5 skipped on each Python 3.10–3.12, 754 / 71 Windows Ollama regressions, lint and both 27-test Disk Organiser compatibility suites). A follow-up validates the native response envelope and zero usage; its exact-head CI is pending. Windows ACL and local native acceptance remain open.
+- Internal [Windows private-handle evidence candidate](docs/WINDOWS-PRIVATE-HANDLE.md) adds native owner and protected DACL verification for already-open NTFS objects. No lifecycle activation, creation, ACL repair, locking or process mutation. Native disposable-object CI pending; safe namespace, receipt and lock operations remain separate gates.
+
+- Internal [Responses output contract candidate](docs/RESPONSES-OUTPUT-CANDIDATE.md) implements bounded unit-8 payload mapping and deterministic regression fixtures. No hosted transport, advertised capability, credential use, paid inference or provider default change. Initial head `caa0b787` passed all six applicable PR checks (1,300 passed / 5 skipped on each Python 3.10–3.12, 754 / 71 Windows Ollama regressions, lint and both 27-test Disk Organiser compatibility suites). The follow-up `3da71b24` validates the native response envelope and zero usage; all six applicable PR checks passed (1,302 passed / 5 skipped on each supported Python); PR #41 is merged. Windows ACL and local native acceptance remain open.
 
 - Explicit shared-storage deletion candidate verifies the confirmed installed tag/digest, refuses running targets and aliases, and requires native acknowledgement plus observed installed-tag absence. No automatic unload or retry; native acceptance remains open. Paired BatLLM candidate #85 is merged; all 22 subsequent BatLLM main checks and seven Modelito main checks passed.
 
@@ -635,4 +637,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 06:43
+Last updated: 2026-12-04 06:50
