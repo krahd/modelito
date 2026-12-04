@@ -150,3 +150,22 @@ def test_invalid_timeout_fails_before_execution(manager, candidate, monkeypatch,
     monkeypatch.setattr(installation.subprocess, "run", lambda *a, **k: pytest.fail("execution"))
     with pytest.raises(ValueError):
         manager.verify_installation(expected_executable=candidate, timeout=timeout)
+
+def test_macos_gui_launcher_is_never_a_cli_candidate(manager, tmp_path, monkeypatch):
+    monkeypatch.setattr(installation, "_platform", lambda: "darwin")
+    gui = tmp_path / "Ollama.app" / "Contents" / "MacOS" / "Ollama"
+    gui.parent.mkdir(parents=True)
+    gui.write_bytes(b"synthetic")
+    gui.chmod(0o700)
+    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [gui])
+    assert manager.inspect_installation().status == "not_found"
+
+
+def test_macos_bundle_cli_is_discovered(manager, tmp_path, monkeypatch):
+    monkeypatch.setattr(installation, "_platform", lambda: "darwin")
+    cli = tmp_path / "Ollama.app" / "Contents" / "Resources" / "ollama"
+    cli.parent.mkdir(parents=True)
+    cli.write_bytes(b"synthetic")
+    cli.chmod(0o700)
+    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [cli])
+    assert manager.inspect_installation().executable == str(cli.resolve())

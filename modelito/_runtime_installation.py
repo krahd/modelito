@@ -74,7 +74,10 @@ def inspect_installation(manager: RuntimeManager) -> RuntimeInstallation:
     for candidate in candidates:
         # Do not execute or treat GUI launchers, directories, relative PATH
         # entries or a Windows current-directory lookup as CLI evidence.
-        if not candidate.is_absolute() or candidate.name.lower() != expected_name:
+        name = candidate.name.lower() if platform.startswith("win") else candidate.name
+        if not candidate.is_absolute() or name != expected_name:
+            continue
+        if platform == "darwin" and candidate.parent.name.casefold() == "macos":
             continue
         try:
             if candidate.parent.resolve() == cwd:
