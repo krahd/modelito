@@ -9,11 +9,13 @@ import sys
 import pytest
 
 from modelito._windows_private_state import (
+    WindowsPrivateHandleEvidence,
     WindowsPrivateStateError,
     inspect_windows_private_handle,
     open_windows_private_child,
     publish_windows_private_receipt,
     read_windows_private_receipt,
+    retire_windows_private_receipt,
     try_windows_private_lock,
 )
 
@@ -664,5 +666,113 @@ def test_native_receipt_read_refuses_overlapping_writer(native, tmp_path):
                 with pytest.raises(WindowsPrivateStateError, match="child_open_failed"):
                     read_windows_private_receipt(parent, "receipt.json")
             assert read_windows_private_receipt(parent, "receipt.json") == (b"original", evidence)
+    finally:
+        assert close(parent)
+
+
+@pytest.mark.parametrize("body", [b"", b"x" * 65537, "not bytes"])
+def test_receipt_retirement_rejects_invalid_expected_body(body):
+    with pytest.raises(ValueError, match="Expected receipt body"):
+        retire_windows_private_receipt(
+            1, "receipt.json", expected_body=body,
+            expected_evidence=WindowsPrivateHandleEvidence(1, 1, False),
+        )
+
+
+def test_receipt_retirement_rejects_directory_evidence():
+    with pytest.raises(ValueError, match="Expected receipt evidence"):
+        retire_windows_private_receipt(
+            1, "receipt.json", expected_body=b"x",
+            expected_evidence=WindowsPrivateHandleEvidence(1, 1, True),
+        )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="non-Windows capability check")
+def test_receipt_retirement_unavailable_without_native_platform():
+    with pytest.raises(WindowsPrivateStateError, match="unsupported_platform"):
+        retire_windows_private_receipt(
+            1, "receipt.json", expected_body=b"x",
+            expected_evidence=WindowsPrivateHandleEvidence(1, 1, False),
+        )
+
+
+@windows
+def test_native_receipt_retirement_only_removes_verified_target(native, tmp_path):
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            publish_windows_private_receipt(parent, "receipt.json", b"original")
+            publish_windows_private_receipt(parent, "other.json", b"other")
+            body, evidence = read_windows_private_receipt(parent, "receipt.json")
+            retire_windows_private_receipt(
+                parent, "receipt.json", expected_body=body, expected_evidence=evidence,
+            )
+            assert not (path / "receipt.json").exists()
+            assert (path / "other.json").read_bytes() == b"other"
+            assert (path / "lock").exists()
+            publish_windows_private_receipt(parent, "receipt.json", b"new")
+            assert (path / "receipt.json").read_bytes() == b"new"
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_receipt_retirement_preserves_different_identity_or_bytes(native, tmp_path):
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            evidence = publish_windows_private_receipt(parent, "receipt.json", b"original")
+            other = publish_windows_private_receipt(parent, "other.json", b"original")
+            with pytest.raises(WindowsPrivateStateError, match="receipt_identity_mismatch"):
+                retire_windows_private_receipt(
+                    parent, "receipt.json", expected_body=b"original", expected_evidence=other,
+                )
+            with pytest.raises(WindowsPrivateStateError, match="receipt_content_mismatch"):
+                retire_windows_private_receipt(
+                    parent, "receipt.json", expected_body=b"changed", expected_evidence=evidence,
+                )
+            assert read_windows_private_receipt(parent, "receipt.json") == (b"original", evidence)
+            assert read_windows_private_receipt(parent, "other.json") == (b"original", other)
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_receipt_retirement_refuses_overlapping_reader(native, tmp_path):
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            evidence = publish_windows_private_receipt(parent, "receipt.json", b"original")
+            with (path / "receipt.json").open("rb"):
+                with pytest.raises(WindowsPrivateStateError, match="child_open_failed"):
+                    retire_windows_private_receipt(
+                        parent, "receipt.json", expected_body=b"original",
+                        expected_evidence=evidence,
+                    )
+            assert read_windows_private_receipt(parent, "receipt.json") == (b"original", evidence)
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_receipt_retirement_refuses_hard_link(native, tmp_path):
+    _, fixture, close = native
+    path = tmp_path / "parent"
+    parent = fixture(path, directory=True, shared_directory=True)
+    try:
+        with try_windows_private_lock(parent, "lock", initialize=True):
+            evidence = publish_windows_private_receipt(parent, "receipt.json", b"original")
+            os.link(path / "receipt.json", path / "linked.json")
+            with pytest.raises(WindowsPrivateStateError, match="hard_link"):
+                retire_windows_private_receipt(
+                    parent, "receipt.json", expected_body=b"original", expected_evidence=evidence,
+                )
+            assert os.path.samefile(path / "receipt.json", path / "linked.json")
     finally:
         assert close(parent)
