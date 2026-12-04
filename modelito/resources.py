@@ -82,16 +82,25 @@ def probe_local_resources(*, model_store: str | Path | None = None) -> ResourceS
     memory_source = store = None
     try:
         import psutil  # type: ignore[import-untyped]
-
-        memory = psutil.virtual_memory()
-        _bytes(memory.available)
-        _bytes(memory.total)
-        if (memory.available is not None and memory.total is not None
-                and memory.available <= memory.total):
-            available, total = memory.available, memory.total
-            memory_source = "psutil.virtual_memory"
-    except (ImportError, OSError, RuntimeError, AttributeError, ValueError):
+    except (ImportError, OSError, RuntimeError):
         pass
+    else:
+        try:
+            memory = psutil.virtual_memory()
+            _bytes(memory.available)
+            _bytes(memory.total)
+            if (
+                memory.available is not None
+                and memory.total is not None
+                and memory.available <= memory.total
+            ):
+                available, total = memory.available, memory.total
+                memory_source = "psutil.virtual_memory"
+        except (OSError, RuntimeError, AttributeError, ValueError):
+            pass
+        except psutil.Error:
+            # Optional system observations must not prevent manual selection.
+            pass
     if model_store is not None:
         path = Path(model_store)
         if not path.is_absolute():

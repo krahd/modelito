@@ -109,3 +109,15 @@ def test_malformed_memory_is_unknown(monkeypatch):
     monkeypatch.setitem(sys.modules, "psutil", SimpleNamespace(virtual_memory=lambda: SimpleNamespace(available=None, total=4)))
     result = probe_local_resources()
     assert result.available_memory_bytes is result.total_memory_bytes is None
+
+
+def test_psutil_specific_access_failure_is_unknown(monkeypatch):
+    class ProbeError(Exception):
+        pass
+
+    def inaccessible():
+        raise ProbeError("permission denied")
+
+    monkeypatch.setitem(sys.modules, "psutil", SimpleNamespace(Error=ProbeError, virtual_memory=inaccessible))
+    result = probe_local_resources()
+    assert result.available_memory_bytes is result.total_memory_bytes is None
