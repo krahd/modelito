@@ -17,7 +17,7 @@ import pytest
 from modelito import _http_deadline as transport
 from modelito import _runtime_lifecycle as lifecycle
 from modelito import ollama_service
-from modelito.runtime import CancellationToken, RuntimeCancelledError, RuntimeManager
+from modelito.runtime import CancellationToken, RuntimeCancelledError, RuntimeInstallation, RuntimeManager
 
 posix = pytest.mark.skipif(os.name != "posix", reason="Private POSIX state capability; Windows ACL work remains explicit")
 
@@ -148,9 +148,10 @@ def server(*, active=False, host="127.0.0.1", version=None):
 def synthetic(monkeypatch):
     state = SimpleNamespace(children=[], launches=[], processes={}, on_launch=None, lookups=0)
 
-    def lookup():
+    def lookup(runtime):
         state.lookups += 1
-        return str(Path("/synthetic/ollama").resolve())
+        return RuntimeInstallation(runtime.provider, runtime.endpoint, runtime.application_id,
+                                   "candidate_found", executable=str(Path("/synthetic/ollama").resolve()))
 
     def process(pid):
         if pid not in state.processes or state.processes[pid].poll() is not None:
@@ -158,7 +159,8 @@ def synthetic(monkeypatch):
         return state.processes[pid]
 
     monkeypatch.setattr(lifecycle, "_psutil", lambda: SimpleNamespace(Process=process, NoSuchProcess=MissingProcess))
-    monkeypatch.setattr(ollama_service, "resolve_ollama_command", lookup)
+    monkeypatch.setattr(RuntimeManager, "inspect_installation", lookup)
+    monkeypatch.setattr(ollama_service, "resolve_ollama_command", lambda: pytest.fail("Legacy executable resolver"))
     monkeypatch.setattr(transport, "_PROXIES", {})
 
     def bind(peer, *, activate=True):

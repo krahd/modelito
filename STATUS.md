@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 03:17
+Last updated: 2026-12-04 03:31
 
 ## Project purpose
 
@@ -25,7 +25,7 @@ test fallbacks.
   total deadlines, per-layer progress and verified terminal inventory. It
   preserves remote-alias metadata and does not equate presence with local
   weights. No local executable, fallback, redirect or automatic retry is used.
-  Installation remains a later slice;
+  Installation evidence is now integrated separately;
   legacy helpers and published consumer defaults remain available.
 
 - [Runtime inspection and preparation](docs/RUNTIME-READINESS.md) separate
@@ -41,6 +41,8 @@ test fallbacks.
   Local process creation uses verified private POSIX state, frozen loopback
   destinations, exact child/listener attribution and separate bounded cleanup.
   Receipts never establish exclusive use; established services are preserved.
+  Candidate start now uses the shared read-only installation discovery instead
+  of the legacy executable resolver; no implicit CLI version probe is introduced.
   Windows returns an explicit private-state capability limitation until ACL
   support is implemented and natively verified. This is an opt-in source
   candidate, not a complete portable lifecycle release.
