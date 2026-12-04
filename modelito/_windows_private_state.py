@@ -1,0 +1,207 @@
+"""Native Windows private-object evidence, not a Windows lifecycle backend.
+
+The caller must already own an open, no-follow handle. This read-only check
+does not prove namespace safety, future permissions, or exclusive process use.
+"""
+from __future__ import annotations
+
+import ctypes as C
+from ctypes import wintypes as W
+from dataclasses import dataclass
+import os
+from typing import Any
+
+
+class WindowsPrivateStateError(RuntimeError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(f"Windows private-state evidence unavailable: {code}")
+
+
+@dataclass(frozen=True)
+class WindowsPrivateHandleEvidence:
+    volume_serial: int
+    file_index: int
+    directory: bool
+
+
+class _FileInfo(C.Structure):
+    _fields_ = [
+        ("attributes", W.DWORD), ("creation", W.FILETIME),
+        ("access", W.FILETIME), ("write", W.FILETIME),
+        ("volume", W.DWORD), ("size_high", W.DWORD), ("size_low", W.DWORD),
+        ("links", W.DWORD), ("index_high", W.DWORD), ("index_low", W.DWORD),
+    ]
+
+
+class _Acl(C.Structure):
+    _fields_ = [
+        ("revision", C.c_ubyte), ("reserved", C.c_ubyte),
+        ("size", W.WORD), ("count", W.WORD), ("reserved2", W.WORD),
+    ]
+
+
+class _AceHeader(C.Structure):
+    _fields_ = [("type", C.c_ubyte), ("flags", C.c_ubyte), ("size", W.WORD)]
+
+
+class _TokenUser(C.Structure):
+    _fields_ = [("sid", C.c_void_p), ("attributes", W.DWORD)]
+
+
+def _bind(dll: Any, name: str, result: Any, *arguments: Any) -> Any:
+    function = getattr(dll, name)
+    function.argtypes = list(arguments)
+    function.restype = result
+    return function
+
+
+class _Win32:
+    def __init__(self) -> None:
+        load = getattr(C, "WinDLL")
+        kernel = load("kernel32", use_last_error=True)
+        security = load("advapi32", use_last_error=True)
+        pointer = C.POINTER(C.c_void_p)
+        dword_pointer = C.POINTER(W.DWORD)
+        self.close = _bind(kernel, "CloseHandle", W.BOOL, W.HANDLE)
+        self.free = _bind(kernel, "LocalFree", C.c_void_p, C.c_void_p)
+        self.process = _bind(kernel, "GetCurrentProcess", W.HANDLE)
+        self.thread = _bind(kernel, "GetCurrentThread", W.HANDLE)
+        self.file_type = _bind(kernel, "GetFileType", W.DWORD, W.HANDLE)
+        self.file_info = _bind(kernel, "GetFileInformationByHandle", W.BOOL,
+                               W.HANDLE, C.POINTER(_FileInfo))
+        self.volume_info = _bind(
+            kernel, "GetVolumeInformationByHandleW", W.BOOL, W.HANDLE,
+            W.LPWSTR, W.DWORD, dword_pointer, dword_pointer, dword_pointer,
+            W.LPWSTR, W.DWORD,
+        )
+        self.thread_token = _bind(security, "OpenThreadToken", W.BOOL,
+                                  W.HANDLE, W.DWORD, W.BOOL, pointer)
+        self.process_token = _bind(security, "OpenProcessToken", W.BOOL,
+                                   W.HANDLE, W.DWORD, pointer)
+        self.token_info = _bind(security, "GetTokenInformation", W.BOOL,
+                                W.HANDLE, C.c_int, C.c_void_p, W.DWORD, dword_pointer)
+        self.security_info = _bind(
+            security, "GetSecurityInfo", W.DWORD, W.HANDLE, C.c_int, W.DWORD,
+            pointer, pointer, pointer, pointer, pointer,
+        )
+        self.sd_valid = _bind(security, "IsValidSecurityDescriptor", W.BOOL, C.c_void_p)
+        self.sd_control = _bind(security, "GetSecurityDescriptorControl", W.BOOL,
+                                C.c_void_p, C.POINTER(W.WORD), dword_pointer)
+        self.acl_valid = _bind(security, "IsValidAcl", W.BOOL, C.c_void_p)
+        self.sid_valid = _bind(security, "IsValidSid", W.BOOL, C.c_void_p)
+        self.sid_length = _bind(security, "GetLengthSid", W.DWORD, C.c_void_p)
+        self.sid_equal = _bind(security, "EqualSid", W.BOOL, C.c_void_p, C.c_void_p)
+        self.get_ace = _bind(security, "GetAce", W.BOOL,
+                             C.c_void_p, W.DWORD, pointer)
+
+
+def _require(condition: Any, code: str) -> None:
+    if not condition:
+        raise WindowsPrivateStateError(code)
+
+
+def _current_sid(api: _Win32) -> tuple[Any, int]:
+    """Return the backing token buffer and its SID address together."""
+    token = C.c_void_p()
+    last_error = getattr(C, "get_last_error")
+    # Lifecycle identity is process-owned. An impersonated thread must not
+    # silently borrow the process user's ACL evidence.
+    if api.thread_token(api.thread(), 0x0008, True, C.byref(token)):
+        api.close(token)
+        raise WindowsPrivateStateError("impersonated_thread")
+    _require(last_error() == 1008, "token_unknown")  # ERROR_NO_TOKEN
+    _require(api.process_token(api.process(), 0x0008, C.byref(token)), "token_unknown")
+    try:
+        needed = W.DWORD()
+        success = api.token_info(token, 1, None, 0, C.byref(needed))
+        _require(not success and last_error() == 122 and
+                 C.sizeof(_TokenUser) <= needed.value <= 65536, "token_unknown")
+        buffer = C.create_string_buffer(needed.value)
+        _require(api.token_info(token, 1, buffer, needed.value, C.byref(needed)), "token_unknown")
+        sid = C.cast(buffer, C.POINTER(_TokenUser)).contents.sid
+        _require(sid and api.sid_valid(sid), "token_unknown")
+        return buffer, int(sid)
+    finally:
+        api.close(token)
+
+
+def _check_dacl(api: _Win32, handle: int, current_sid: int) -> None:
+    owner, dacl, descriptor = C.c_void_p(), C.c_void_p(), C.c_void_p()
+    try:
+        # SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION.
+        result = api.security_info(handle, 1, 0x00000005, C.byref(owner), None,
+                                   C.byref(dacl), None, C.byref(descriptor))
+        _require(result == 0 and descriptor.value, "security_unknown")
+        _require(api.sd_valid(descriptor), "security_unknown")
+        _require(owner.value and api.sid_valid(owner) and
+                 api.sid_equal(owner, current_sid), "owner_mismatch")
+        control, revision = W.WORD(), W.DWORD()
+        _require(api.sd_control(descriptor, C.byref(control), C.byref(revision)),
+                 "security_unknown")
+        # Protected, present DACL; reject null DACL, default inheritance,
+        # inherited/object/callback/conditional ACEs, and all non-owner grants.
+        _require(control.value & 0x1004 == 0x1004 and dacl.value and
+                 api.acl_valid(dacl), "dacl_not_private")
+        acl = C.cast(dacl, C.POINTER(_Acl)).contents
+        _require(acl.count == 1, "dacl_not_private")
+        ace = C.c_void_p()
+        _require(api.get_ace(dacl, 0, C.byref(ace)) and ace.value, "dacl_not_private")
+        address = ace.value
+        if address is None:
+            raise WindowsPrivateStateError("dacl_not_private")
+        header = C.cast(ace, C.POINTER(_AceHeader)).contents
+        _require(header.type == 0 and header.flags == 0 and header.size >= 16,
+                 "dacl_not_private")
+        mask = W.DWORD.from_address(address + 4).value
+        sid = C.c_void_p(address + 8)
+        _require(api.sid_valid(sid) and api.sid_length(sid) <= header.size - 8 and
+                 api.sid_equal(sid, current_sid), "dacl_not_private")
+        # Deliberately narrow: the one explicit ACE must grant FILE_ALL_ACCESS
+        # to the current user. Other ACL shapes are not yet supported.
+        _require(mask == 0x001F01FF, "dacl_not_private")
+    finally:
+        if descriptor.value:
+            api.free(descriptor)
+
+
+def inspect_windows_private_handle(
+    handle: int, *, directory: bool
+) -> WindowsPrivateHandleEvidence:
+    """Observe one existing NTFS object's owner and protected owner-only DACL.
+
+    No object is opened, created, repaired, locked or closed here. The caller
+    must use an appropriate no-follow handle, hold it across subsequent work
+    and separately establish safe directory-relative operations.
+    """
+    if os.name != "nt":
+        raise WindowsPrivateStateError("unsupported_platform")
+    if type(handle) is not int or handle <= 0 or handle == C.c_void_p(-1).value:
+        raise WindowsPrivateStateError("invalid_handle")
+    if type(directory) is not bool:
+        raise ValueError("directory must be a boolean")
+    try:
+        api = _Win32()
+        _require(api.file_type(handle) == 1, "unsupported_object")
+        info = _FileInfo()
+        _require(api.file_info(handle, C.byref(info)), "identity_unknown")
+        _require(not info.attributes & 0x0400, "reparse_point")
+        _require(bool(info.attributes & 0x0010) is directory, "wrong_object_kind")
+        _require(directory or info.links == 1, "hard_link")
+        flags = W.DWORD()
+        filesystem = C.create_unicode_buffer(64)
+        _require(api.volume_info(handle, None, 0, None, None, C.byref(flags),
+                                 filesystem, len(filesystem)), "volume_unknown")
+        _require(flags.value & 0x00000008 and filesystem.value.upper() == "NTFS",
+                 "unsupported_volume")
+        buffer, sid = _current_sid(api)
+        _check_dacl(api, handle, sid)
+        # Keep the token buffer alive through the SID comparison.
+        _require(buffer is not None, "token_unknown")
+        index = (int(info.index_high) << 32) | int(info.index_low)
+        _require(index != 0, "identity_unknown")
+        return WindowsPrivateHandleEvidence(int(info.volume), index, directory)
+    except WindowsPrivateStateError:
+        raise
+    except Exception:
+        raise WindowsPrivateStateError("native_api_unavailable") from None

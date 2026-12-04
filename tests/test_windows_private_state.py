@@ -1,0 +1,174 @@
+"""Native Windows ACL fixtures confined to disposable pytest directories."""
+import ctypes as C
+from ctypes import wintypes as W
+import os
+import re
+import subprocess
+
+import pytest
+
+from modelito._windows_private_state import (
+    WindowsPrivateStateError,
+    inspect_windows_private_handle,
+)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="non-Windows capability check")
+def test_non_windows_fails_explicitly():
+    with pytest.raises(WindowsPrivateStateError, match="unsupported_platform"):
+        inspect_windows_private_handle(1, directory=True)
+
+
+windows = pytest.mark.skipif(os.name != "nt", reason="native Windows ACL evidence")
+
+
+class SecurityAttributes(C.Structure):
+    _fields_ = [
+        ("length", W.DWORD), ("descriptor", C.c_void_p), ("inherit", W.BOOL)
+    ]
+
+
+@pytest.fixture
+def native():
+    load = getattr(C, "WinDLL")
+    kernel, security = load("kernel32", use_last_error=True), load("advapi32", use_last_error=True)
+
+    def bind(dll, name, result, *arguments):
+        fn = getattr(dll, name)
+        fn.argtypes, fn.restype = list(arguments), result
+        return fn
+
+    sid_result = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"])
+    sid = re.search(rb"S-1-\d+(?:-\d+)+", sid_result)
+    assert sid is not None
+    sid_text = sid.group().decode("ascii")
+    convert = bind(
+        security, "ConvertStringSecurityDescriptorToSecurityDescriptorW", W.BOOL,
+        W.LPCWSTR, W.DWORD, C.POINTER(C.c_void_p), C.POINTER(W.DWORD),
+    )
+    create_file = bind(
+        kernel, "CreateFileW", W.HANDLE, W.LPCWSTR, W.DWORD, W.DWORD,
+        C.POINTER(SecurityAttributes), W.DWORD, W.DWORD, W.HANDLE,
+    )
+    create_dir = bind(kernel, "CreateDirectoryW", W.BOOL,
+                      W.LPCWSTR, C.POINTER(SecurityAttributes))
+    close = bind(kernel, "CloseHandle", W.BOOL, W.HANDLE)
+    get_dacl = bind(
+        security, "GetSecurityDescriptorDacl", W.BOOL, C.c_void_p,
+        C.POINTER(W.BOOL), C.POINTER(C.c_void_p), C.POINTER(W.BOOL),
+    )
+    set_security = bind(
+        security, "SetSecurityInfo", W.DWORD, W.HANDLE, C.c_int, W.DWORD,
+        C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p,
+    )
+    get_security = bind(
+        security, "GetSecurityInfo", W.DWORD, W.HANDLE, C.c_int, W.DWORD,
+        C.POINTER(C.c_void_p), C.POINTER(C.c_void_p), C.POINTER(C.c_void_p),
+        C.POINTER(C.c_void_p), C.POINTER(C.c_void_p),
+    )
+    get_control = bind(
+        security, "GetSecurityDescriptorControl", W.BOOL, C.c_void_p,
+        C.POINTER(W.WORD), C.POINTER(W.DWORD),
+    )
+    free = bind(kernel, "LocalFree", C.c_void_p, C.c_void_p)
+
+    def fixture(path, *, directory=False, dacl=None, unprotect=False):
+        descriptor = C.c_void_p()
+        if dacl is None:
+            dacl = f"P(A;;FA;;;{sid_text})"
+        sddl = f"O:{sid_text}D:{dacl}"
+        assert convert(sddl, 1, C.byref(descriptor), None)
+        attributes = SecurityAttributes(C.sizeof(SecurityAttributes), descriptor, False)
+        try:
+            if directory:
+                assert create_dir(str(path), C.byref(attributes))
+                access = 0x00020080 | (0x00040000 if unprotect else 0)
+                handle = create_file(str(path), access, 3, None, 3,
+                                     0x02200000, None)
+            else:
+                handle = create_file(str(path), 0x00020080, 3,
+                                     C.byref(attributes), 1, 0x00200080, None)
+            assert handle and handle != C.c_void_p(-1).value
+            if unprotect:
+                # Windows may protect an explicitly supplied DACL at creation.
+                # Change only this empty disposable object, then read its actual
+                # descriptor back to establish the fixture's precondition.
+                try:
+                    present, defaulted, acl = W.BOOL(), W.BOOL(), C.c_void_p()
+                    assert get_dacl(descriptor, C.byref(present), C.byref(acl),
+                                    C.byref(defaulted))
+                    assert present.value and acl.value
+                    assert set_security(handle, 1, 0x20000004, None, None, acl, None) == 0
+                    observed = C.c_void_p()
+                    try:
+                        assert get_security(handle, 1, 4, None, None, None, None,
+                                            C.byref(observed)) == 0
+                        control, revision = W.WORD(), W.DWORD()
+                        assert get_control(observed, C.byref(control), C.byref(revision))
+                        assert control.value & 0x1000 == 0
+                    finally:
+                        if observed.value:
+                            free(observed)
+                except BaseException:
+                    close(handle)
+                    raise
+            return int(handle)
+        finally:
+            free(descriptor)
+
+    return sid_text, fixture, close
+
+
+@windows
+@pytest.mark.parametrize("directory", [True, False])
+def test_native_protected_owner_only_object(native, tmp_path, directory):
+    _, fixture, close = native
+    handle = fixture(tmp_path / "private", directory=directory)
+    try:
+        evidence = inspect_windows_private_handle(handle, directory=directory)
+        assert evidence.directory is directory and evidence.file_index > 0
+        assert inspect_windows_private_handle(handle, directory=directory) == evidence
+        # Inspection must not close or change the object.
+        with pytest.raises(WindowsPrivateStateError, match="wrong_object_kind"):
+            inspect_windows_private_handle(handle, directory=not directory)
+    finally:
+        assert close(handle)
+
+
+@windows
+@pytest.mark.parametrize("kind", ["everyone", "unprotected", "inheritance", "readonly"])
+def test_native_nonprivate_or_unsupported_acl_is_rejected(native, tmp_path, kind):
+    sid, fixture, close = native
+    dacl = {
+        "everyone": f"P(A;;FA;;;{sid})(A;;FR;;;WD)",
+        "unprotected": f"(A;;FA;;;{sid})",
+        "inheritance": f"P(A;OICI;FA;;;{sid})",
+        "readonly": f"P(A;;FR;;;{sid})",
+    }[kind]
+    handle = fixture(tmp_path / "not-private", directory=True, dacl=dacl,
+                     unprotect=kind == "unprotected")
+    try:
+        with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+            inspect_windows_private_handle(handle, directory=True)
+    finally:
+        assert close(handle)
+
+
+@windows
+def test_native_hard_link_cannot_be_private_state(native, tmp_path):
+    _, fixture, close = native
+    path = tmp_path / "private"
+    handle = fixture(path)
+    try:
+        os.link(path, tmp_path / "alias")
+        with pytest.raises(WindowsPrivateStateError, match="hard_link"):
+            inspect_windows_private_handle(handle, directory=False)
+    finally:
+        assert close(handle)
+
+
+@windows
+@pytest.mark.parametrize("handle", [0, -1, True, C.c_void_p(-1).value])
+def test_invalid_native_handle_is_rejected(handle):
+    with pytest.raises(WindowsPrivateStateError, match="invalid_handle"):
+        inspect_windows_private_handle(handle, directory=False)
