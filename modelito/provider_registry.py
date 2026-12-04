@@ -11,12 +11,14 @@ from .mock_provider import MockProvider
 from .ollama_strict import OllamaProvider
 from .omlx import OMLXProvider
 from .openai import OpenAIProvider
+from .openai_responses import OpenAIResponsesProvider
 from .provider import EmbeddingProvider, SyncProvider
 from .vllm_mlx import VLLMMLXProvider
 
 
 PROVIDER_REGISTRY: Dict[str, Type] = {
     "openai": OpenAIProvider,
+    "openai-responses": OpenAIResponsesProvider,
     "anthropic": ClaudeProvider,
     "claude": ClaudeProvider,
     "google": GeminiProvider,
@@ -30,7 +32,9 @@ PROVIDER_REGISTRY: Dict[str, Type] = {
     "mock": MockProvider,
 }
 
-EMBEDDER_REGISTRY: Dict[str, Type] = dict(PROVIDER_REGISTRY)
+EMBEDDER_REGISTRY: Dict[str, Type] = {
+    name: cls for name, cls in PROVIDER_REGISTRY.items() if name != "openai-responses"
+}
 
 
 def get_provider(name: str, **kwargs: Any) -> Optional[SyncProvider]:

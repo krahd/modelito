@@ -115,6 +115,7 @@ from .ollama_service import (
 from .ollama_strict import OllamaProvider
 from .omlx import OMLXProvider
 from .openai import OpenAIProvider
+from .openai_responses import OpenAIResponsesProvider
 from .openai_compat import OpenAICompatibleHTTPProvider
 from .plumbing import (
     ErrorEnvelope,
@@ -157,6 +158,7 @@ __all__ = [
     "GeminiProvider",
     "GrokProvider",
     "OpenAIProvider",
+    "OpenAIResponsesProvider",
     "ClaudeProvider",
     "OMLXProvider",
     "BaseRTProvider",

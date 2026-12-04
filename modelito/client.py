@@ -84,6 +84,10 @@ class Client:
                 auto_probe_timeout=auto_probe_timeout,
                 provider_kwargs=kwargs,
             )
+            if provider_name == "openai-responses" and self._normalize_provider_name(provider) != provider_name:
+                raise ModelitoConfigurationError(
+                    "Responses requires explicit provider selection; auto is not consent"
+                )
             resolved_provider = get_provider(provider_name, model=model, **kwargs)
             if resolved_provider is None:
                 raise ValueError(f"Unknown provider: {provider_name}")

@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 07:08
+Last updated: 2026-12-04 08:15
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-- Internal Responses transport candidate adds one explicit, bounded text-only POST through the existing total-deadline HTTP transport and the strict output parser. Request settings are allowlisted; explicit output-token budget, credentials and timeout are required, storage defaults false, and generation controls are independent of capture. No redirects, ambient proxies, retries, tools, continuation or provider registration. Initial head passed all six applicable PR checks, including 1,354/16 on Python 3.12; a review follow-up adds separate requested/reported control evidence, safe request IDs and Windows transport coverage. Its exact-head CI remains pending; hosted live acceptance and Client/BatLLM integration remain pending. No API call, package publication or dependency change is performed.
+- Explicit OpenAI Responses Client candidate: named `openai-responses` or direct `OpenAIResponsesProvider` with `ChatOptions`, explicit credentials, model, deadline and token budget. Legacy generation, streaming, discovery and automatic selection are refused. Existing `openai` Chat Completions behaviour remains unchanged. Loopback Client regression cases added; exact-head CI pending. No paid inference, BatLLM cloud activation, release or dependency change.
+
+- Internal Responses transport candidate adds one explicit, bounded text-only POST through the existing total-deadline HTTP transport and the strict output parser. Request settings are allowlisted; explicit output-token budget, credentials and timeout are required, storage defaults false, and generation controls are independent of capture. No redirects, ambient proxies, retries, tools, continuation or provider registration. Initial head passed all six applicable PR checks, including 1,354/16 on Python 3.12; a review follow-up adds separate requested/reported control evidence, safe request IDs and Windows transport coverage. PR #43 is merged and all seven main checks passed; hosted live acceptance and BatLLM integration remain pending. No API call, package publication or dependency change is performed.
 
 - Internal [Windows private-handle evidence candidate](docs/WINDOWS-PRIVATE-HANDLE.md) adds native owner and protected DACL verification for already-open NTFS objects. No lifecycle activation, creation, ACL repair, locking or process mutation. Native disposable-object CI passed at `adc5842d`: all six applicable PR checks, 1,303 passed / 16 skipped per Python 3.10–3.12, 765 / 72 Windows regressions including all eleven native ACL cases, both 27-test Disk Organiser checks and lint. The initial type-check error and a native fixture whose supplied DACL was automatically protected were repaired; the fixture now explicitly clears and verifies the control bit before testing the refusal. Safe namespace, receipt and lock operations remain separate gates. This is not Windows lifecycle activation.
 
@@ -639,4 +641,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 07:08
+Last updated: 2026-12-04 08:15
