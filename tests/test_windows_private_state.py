@@ -4,6 +4,7 @@ from ctypes import wintypes as W
 import os
 import re
 import subprocess
+import sys
 
 import pytest
 
@@ -11,6 +12,7 @@ from modelito._windows_private_state import (
     WindowsPrivateStateError,
     inspect_windows_private_handle,
     open_windows_private_child,
+    try_windows_private_lock,
 )
 
 
@@ -73,7 +75,8 @@ def native():
     )
     free = bind(kernel, "LocalFree", C.c_void_p, C.c_void_p)
 
-    def fixture(path, *, directory=False, dacl=None, unprotect=False, full_access=False):
+    def fixture(path, *, directory=False, dacl=None, unprotect=False, full_access=False,
+                shared_directory=False):
         descriptor = C.c_void_p()
         if dacl is None:
             dacl = f"P(A;;FA;;;{sid_text})"
@@ -85,6 +88,10 @@ def native():
                 assert create_dir(str(path), C.byref(attributes))
                 access = (0x001F01FF if full_access else
                           0x00020080 | (0x00040000 if unprotect else 0))
+                if shared_directory:
+                    # Read/write/traverse and descriptor evidence, without DELETE,
+                    # permit a second no-delete-share directory handle.
+                    access = 0x001201BF
                 handle = create_file(str(path), access, 3, None, 3,
                                      0x02200000, None)
             else:
@@ -295,4 +302,99 @@ def test_native_relative_child_does_not_follow_junction(native, tmp_path):
     finally:
         if link.exists():
             os.rmdir(link)
+        assert close(parent)
+
+@pytest.mark.skipif(os.name == "nt", reason="non-Windows capability check")
+def test_private_lock_unavailable_without_native_platform():
+    with pytest.raises(WindowsPrivateStateError, match="unsupported_platform"):
+        with try_windows_private_lock(1, "lock"):
+            pytest.fail("lock acquired on unsupported platform")
+
+
+@windows
+def test_native_private_lock_contends_and_releases_after_exception(native, tmp_path):
+    _, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    try:
+        with open_windows_private_child(parent, "lock", directory=False, create=True) as (_, evidence):
+            pass
+        with pytest.raises(RuntimeError, match="body failure"):
+            with try_windows_private_lock(parent, "lock") as locked:
+                assert locked == evidence
+                with pytest.raises(WindowsPrivateStateError, match="lock_busy"):
+                    with try_windows_private_lock(parent, "lock"):
+                        pytest.fail("overlapping lock granted")
+                raise RuntimeError("body failure")
+        with try_windows_private_lock(parent, "lock") as locked:
+            assert locked == evidence
+        assert (parent_path / "lock").stat().st_size == 0
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_private_lock_rejects_missing_and_nonprivate_sentinel(native, tmp_path):
+    sid, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, full_access=True)
+    try:
+        with pytest.raises(WindowsPrivateStateError, match="child_open_failed"):
+            with try_windows_private_lock(parent, "missing"):
+                pytest.fail("missing sentinel locked")
+        assert not (parent_path / "missing").exists()
+        child = fixture(parent_path / "broad", dacl=f"P(A;;FA;;;{sid})(A;;FR;;;WD)")
+        assert close(child)
+        with pytest.raises(WindowsPrivateStateError, match="dacl_not_private"):
+            with try_windows_private_lock(parent, "broad"):
+                pytest.fail("nonprivate sentinel locked")
+    finally:
+        assert close(parent)
+
+
+@windows
+def test_native_private_lock_excludes_another_process(native, tmp_path):
+    _, fixture, close = native
+    parent_path = tmp_path / "parent"
+    parent = fixture(parent_path, directory=True, shared_directory=True)
+    # This opens a disposable fixture by path, not a production trusted-root
+    # implementation. The child gets its own process token and file handles.
+    script = """
+import ctypes as C
+from ctypes import wintypes as W
+import sys
+from modelito._windows_private_state import try_windows_private_lock, WindowsPrivateStateError
+kernel = C.WinDLL("kernel32", use_last_error=True)
+open_file = kernel.CreateFileW
+open_file.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, C.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+open_file.restype = W.HANDLE
+close = kernel.CloseHandle
+close.argtypes = [W.HANDLE]
+close.restype = W.BOOL
+handle = open_file(sys.argv[1], 0x001201BF, 3, None, 3, 0x02200000, None)
+assert handle and handle != C.c_void_p(-1).value, C.get_last_error()
+try:
+    try:
+        with try_windows_private_lock(handle, "lock"):
+            result = 0
+    except WindowsPrivateStateError as exc:
+        if exc.code != "lock_busy":
+            raise
+        result = 17
+finally:
+    assert close(handle)
+sys.exit(result)
+"""
+    try:
+        with open_windows_private_child(parent, "lock", directory=False, create=True):
+            pass
+        with try_windows_private_lock(parent, "lock"):
+            blocked = subprocess.run([sys.executable, "-c", script, str(parent_path)],
+                                     capture_output=True, timeout=15, check=False)
+            assert blocked.returncode == 17, blocked.stderr
+        acquired = subprocess.run([sys.executable, "-c", script, str(parent_path)],
+                                  capture_output=True, timeout=15, check=False)
+        assert acquired.returncode == 0, acquired.stderr
+        assert (parent_path / "lock").stat().st_size == 0
+    finally:
         assert close(parent)

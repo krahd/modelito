@@ -25,9 +25,21 @@ created object occurs. The caller must hold the parent throughout; the child
 handle is closed on context exit. These operations do not establish a trusted
 root-path opener or protect against a privileged or same-user attacker.
 
+The separate lock candidate attempts a non-waiting exclusive byte-range lock
+on byte zero of an existing dedicated private sentinel, including an empty
+file. It opens the sentinel relative to the verified parent, rechecks the
+object after acquisition, and unlocks and closes on context exit, including
+exceptions. Contention is explicit; no lock file is created, truncated,
+replaced or removed. All participants must use the same persistent sentinel. Lock handles request
+read/write access without DELETE and do not share deletion, allowing concurrent
+opens without permitting replacement of the held sentinel.
+This is not exclusive service ownership or protection against mapped-file
+access or nonparticipants. Native fixtures test competing handles and a
+separate process, exception cleanup and unsafe/missing sentinels.
+
 The remaining backend must establish the initial private directory namespace,
-implement interprocess locking and atomic receipt publication, verify all
-handles and cleanup, and test actual native process lifecycle.
+safe sentinel initialisation and atomic receipt publication, integrate the lock,
+verify all handles and cleanup, and test actual native process lifecycle.
 A successful ACL observation is not authorisation for any of these operations.
 Existing POSIX paths and Windows capability refusal are unchanged.
 
@@ -44,3 +56,6 @@ Relative-child primary references:
 - https://learn.microsoft.com/windows/win32/api/winternl/nf-winternl-ntcreatefile
 - https://learn.microsoft.com/windows/win32/api/ntdef/nf-ntdef-initializeobjectattributes
 - https://learn.microsoft.com/windows/win32/api/sddl/nf-sddl-convertstringsecuritydescriptortosecuritydescriptorw
+
+Lock primary reference:
+- https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-lockfile

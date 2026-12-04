@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 09:28
+Last updated: 2026-12-04 10:19
 
 ## Project purpose
 
@@ -12,7 +12,7 @@ test fallbacks.
 
 ## Current state
 
-- Internal Windows directory-relative private-child candidate opens or exclusively creates one restricted component under a caller-held verified directory. It supplies a protected owner-only creation descriptor, disables final reparse traversal, verifies both object identities/ACLs and closes the child handle on context exit. Native fixtures cover exclusive creation/reopen, missing objects, unsafe parents/children, hard links and junctions; exact-head CI pending. Initial trusted-root opening, locking, receipt publication and Windows lifecycle activation remain unavailable.
+- Internal Windows directory-relative private-child candidate opens or exclusively creates one restricted component under a caller-held verified directory. It supplies a protected owner-only creation descriptor, disables final reparse traversal, verifies both object identities/ACLs and closes the child handle on context exit. Native fixtures cover exclusive creation/reopen, missing objects, unsafe parents/children, hard links and junctions; exact-head CI pending. The follow-up internal lock candidate provides immediate exclusive byte-range acquisition on an existing verified private sentinel, explicit contention and exception-safe release, without file creation or mutation. Initial native tests exposed incompatible full-access/no-delete sharing. The repair narrows sentinel handle access without sharing deletion; separate-process and competing-handle tests are rerunning. Trusted-root opening, sentinel initialisation, atomic receipt publication and Windows lifecycle activation remain unavailable.
 
 - Explicit OpenAI Responses Client candidate: named `openai-responses` or direct `OpenAIResponsesProvider` with `ChatOptions`, explicit credentials, model, deadline and token budget. Legacy generation, streaming, discovery and automatic selection are refused. Existing `openai` Chat Completions behaviour remains unchanged. Loopback Client regression cases added; exact-head CI pending. No paid inference, BatLLM cloud activation, release or dependency change.
 
@@ -643,4 +643,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 09:28
+Last updated: 2026-12-04 10:19
