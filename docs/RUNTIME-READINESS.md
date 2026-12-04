@@ -143,3 +143,22 @@ Protocol references checked on 4 December 2026:
 ## Explicit model unload
 
 Use a previously inspected installed model digest and explicit application consent to effects on other clients at the same endpoint. `RuntimeManager.unload(model, expected_digest=digest, confirm_shared=True)` rechecks protocol, installed inventory and running inventory within one deadline. Missing or changed digests, known remote aliases and ambiguous running identities are refused. If the target is already absent, no mutation is sent. Otherwise one native [unload request](https://github.com/ollama/ollama/blob/main/docs/api.md#unload-a-model) is issued, and both the explicit terminal acknowledgement and a subsequent running-inventory absence are required. This does not delete model files or terminate Ollama. Timeout, cancellation, malformed acknowledgement or reappearance produce no successful result and no retry; inspect again before any new explicit action. Ollama does not expose an atomic compare-and-unload operation: another client can change or reload the target between observations, and neither inventory nor provenance establishes exclusive use. The result establishes only an observed absence, not a future state guarantee.
+
+## Explicit model deletion
+
+`RuntimeManager.delete(model, expected_digest=digest, confirm_shared=True)`
+requires a previously observed installed digest and explicit consent to shared
+storage effects. It verifies the endpoint protocol and unique installed target,
+refuses a running target or running alias with matching digest, then rechecks
+installed identity before one native [DELETE /api/delete](https://docs.ollama.com/api/delete).
+No implicit unload, download, service stop, alternate endpoint or retry occurs.
+HTTP 200 with an empty body (native server behaviour) or an empty JSON object
+must be followed by observed absence of the selected tag in installed inventory.
+Other installed tags sharing the digest do not establish continued presence of
+the selected tag. Missing or changed targets, malformed replies and failed
+verification do not return a success. The immutable `DeletedModel` records
+provider, endpoint, application ID, requested name and confirmed digest.
+This conservative policy refuses deletion of a running model rather than
+silently unloading it. The server has no atomic compare-and-delete; other
+clients may change the target between observations. Neither successful deletion
+nor inventory absence guarantees reclaimed bytes or future absence.
