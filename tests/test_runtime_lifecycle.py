@@ -372,6 +372,56 @@ def test_receipt_write_failure_cleans_only_the_created_child(synthetic, tmp_path
         assert "private filesystem details" not in repr(result)
 
 
+
+@posix
+@pytest.mark.parametrize("kind", ["file", "symlink"])
+def test_receipt_temporary_collision_preserves_existing_object(synthetic, tmp_path, monkeypatch, kind):
+    with server() as peer:
+        synthetic.bind(peer)
+        runtime = manager(peer, tmp_path)
+        runtime.state_dir.mkdir(mode=0o700)
+        operation = "a" * 32
+        monkeypatch.setattr(lifecycle, "uuid4", lambda: SimpleNamespace(hex=operation))
+        temporary = runtime.state_dir / f"{lifecycle._key(runtime)}.{operation}.tmp"
+        unrelated = tmp_path / "unrelated"
+        unrelated.write_bytes(b"preserve")
+        if kind == "symlink":
+            temporary.symlink_to(unrelated)
+        else:
+            temporary.write_bytes(b"existing")
+            temporary.chmod(0o600)
+        result = runtime.start(timeout=1, cleanup_timeout=0.2)
+        assert result.failure.code == "receipt_write" and result.cleanup == "stopped"
+        assert not receipt_path(runtime).exists()
+        assert unrelated.read_bytes() == b"preserve"
+        if kind == "symlink":
+            assert temporary.is_symlink() and temporary.readlink() == unrelated
+        else:
+            assert temporary.read_bytes() == b"existing"
+
+
+@posix
+def test_receipt_failed_replace_preserves_substituted_temporary(synthetic, tmp_path, monkeypatch):
+    with server() as peer:
+        synthetic.bind(peer)
+        runtime = manager(peer, tmp_path)
+        operation = "b" * 32
+        monkeypatch.setattr(lifecycle, "uuid4", lambda: SimpleNamespace(hex=operation))
+        temporary = runtime.state_dir / f"{lifecycle._key(runtime)}.{operation}.tmp"
+
+        def substitute(*args, **kwargs):
+            temporary.unlink()
+            temporary.write_bytes(b"replacement")
+            temporary.chmod(0o600)
+            raise OSError("publication interrupted")
+
+        monkeypatch.setattr(lifecycle.os, "replace", substitute)
+        result = runtime.start(timeout=1, cleanup_timeout=0.2)
+        assert result.failure.code == "receipt_write" and result.cleanup == "stopped"
+        assert temporary.read_bytes() == b"replacement"
+        assert not receipt_path(runtime).exists()
+
+
 @posix
 @pytest.mark.parametrize("case", ["timeout", "cancel", "exit", "listener", "identity", "cancel_after_receipt"])
 def test_start_failure_has_bounded_exact_child_cleanup(synthetic, tmp_path, monkeypatch, case):
