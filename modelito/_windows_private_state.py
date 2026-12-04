@@ -506,25 +506,72 @@ def read_windows_private_receipt(
     # and deleters cannot coexist with this handle.
     with _open_private_child(parent, name, directory=False, create=False,
                              access=0x00120089, share=1) as (handle, evidence):
-        api = _Win32()
-        first, last = _FileInfo(), _FileInfo()
-        _require(api.file_info(handle, C.byref(first)), "identity_unknown")
-        size = (int(first.size_high) << 32) | int(first.size_low)
-        _require(0 < size <= 64 * 1024, "receipt_size_invalid")
+        return _read_verified_receipt(parent, handle, evidence, before), evidence
+
+
+def _read_verified_receipt(
+    parent: int, handle: int, evidence: WindowsPrivateHandleEvidence,
+    before: WindowsPrivateHandleEvidence,
+) -> bytes:
+    """Read from the same already-open handle, with no pathname reopen."""
+    api = _Win32()
+    first, last = _FileInfo(), _FileInfo()
+    _require(api.file_info(handle, C.byref(first)), "identity_unknown")
+    size = (int(first.size_high) << 32) | int(first.size_low)
+    _require(0 < size <= 64 * 1024, "receipt_size_invalid")
+    kernel = getattr(C, "WinDLL")("kernel32", use_last_error=True)
+    read = _bind(kernel, "ReadFile", W.BOOL, W.HANDLE, C.c_void_p,
+                 W.DWORD, C.POINTER(W.DWORD), C.c_void_p)
+    buffer = C.create_string_buffer(size + 1)
+    count = W.DWORD()
+    _require(read(handle, buffer, size + 1, C.byref(count), None)
+             and count.value == size, "receipt_read_failed")
+    _require(api.file_info(handle, C.byref(last)), "identity_unknown")
+    _require(first.size_high == last.size_high
+             and first.size_low == last.size_low
+             and first.write.dwLowDateTime == last.write.dwLowDateTime
+             and first.write.dwHighDateTime == last.write.dwHighDateTime,
+             "receipt_changed")
+    _require(inspect_windows_private_handle(handle, directory=False) == evidence
+             and inspect_windows_private_handle(parent, directory=True) == before,
+             "namespace_identity_unknown")
+    return buffer.raw[:size]
+
+
+def retire_windows_private_receipt(
+    parent: int, name: str, *, expected_body: bytes,
+    expected_evidence: WindowsPrivateHandleEvidence,
+) -> None:
+    """Mark only the previously observed private receipt for deletion on close.
+
+    Hold the verified parent and participating lock throughout; the caller
+    must independently validate the receipt and authorise retirement.
+    Compare both identity and exact bytes on the same exclusive handle used
+    for disposition. A successful call acknowledges native disposition and
+    handle closure, not separately observed namespace absence. Other
+    metadata-only handles may defer deletion. No replacement, retry,
+    pathname unlink, ACL repair or process action occurs.
+    """
+    _child_name(name)
+    _require(name.endswith(".json"), "invalid_receipt_name")
+    if type(expected_body) is not bytes or not 0 < len(expected_body) <= 64 * 1024:
+        raise ValueError("Expected receipt body must be 1–65536 bytes")
+    if (type(expected_evidence) is not WindowsPrivateHandleEvidence
+            or expected_evidence.directory is not False):
+        raise ValueError("Expected receipt evidence must identify a file")
+    before = inspect_windows_private_handle(parent, directory=True)
+    # FILE_GENERIC_READ | DELETE; no read/write/delete sharing.
+    with _open_private_child(parent, name, directory=False, create=False,
+                             access=0x00130089, share=0) as (handle, evidence):
+        _require(evidence == expected_evidence, "receipt_identity_mismatch")
+        observed = _read_verified_receipt(parent, handle, evidence, before)
+        _require(observed == expected_body, "receipt_content_mismatch")
         kernel = getattr(C, "WinDLL")("kernel32", use_last_error=True)
-        read = _bind(kernel, "ReadFile", W.BOOL, W.HANDLE, C.c_void_p,
-                     W.DWORD, C.POINTER(W.DWORD), C.c_void_p)
-        buffer = C.create_string_buffer(size + 1)
-        count = W.DWORD()
-        _require(read(handle, buffer, size + 1, C.byref(count), None)
-                 and count.value == size, "receipt_read_failed")
-        _require(api.file_info(handle, C.byref(last)), "identity_unknown")
-        _require(first.size_high == last.size_high
-                 and first.size_low == last.size_low
-                 and first.write.dwLowDateTime == last.write.dwLowDateTime
-                 and first.write.dwHighDateTime == last.write.dwHighDateTime,
-                 "receipt_changed")
-        _require(inspect_windows_private_handle(handle, directory=False) == evidence
-                 and inspect_windows_private_handle(parent, directory=True) == before,
-                 "namespace_identity_unknown")
-        return buffer.raw[:size], evidence
+        disposition = _bind(kernel, "SetFileInformationByHandle", W.BOOL,
+                            W.HANDLE, C.c_int, C.c_void_p, W.DWORD)
+        # FILE_DISPOSITION_INFO contains one BOOLEAN, not a Win32 BOOL.
+        delete_on_close = C.c_ubyte(1)
+        _require(disposition(handle, 4, C.byref(delete_on_close),
+                             C.sizeof(delete_on_close)), "receipt_retirement_failed")
+        # Only close the handle after successful disposition; never reopen or
+        # mutate a potentially different object at this name.

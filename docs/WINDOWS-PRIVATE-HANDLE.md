@@ -60,8 +60,18 @@ evidence. It returns exact bytes and observed file identity; schema validation
 and ownership inference remain separate. Mapped writes and same-user
 nonparticipants are outside the guarantee. No missing file is created.
 
+A separate internal retirement candidate reopens one existing receipt with
+read and DELETE access, exclusive sharing, and the same private-object checks.
+The caller holds the participating lock and supplies the previously validated
+exact bytes and file identity. Both must match on the same handle before
+native FileDispositionInfo requests deletion on close. No pathname unlink,
+replacement, ACL repair or retry occurs. Successful disposition and handle
+closure are not independently observed namespace absence; other metadata-only
+handles may delay deletion. No process ownership inference or lifecycle
+activation follows from retirement. Native disposable-object tests are pending.
+
 The remaining backend must establish the initial private directory namespace,
-guarded retirement, integrate the lock, read and publication,
+integrate the lock, read, publication and guarded retirement,
 verify all handles and cleanup, and test actual native process lifecycle.
 A successful ACL observation is not authorisation for any of these operations.
 Existing POSIX paths and Windows capability refusal are unchanged.
@@ -85,3 +95,7 @@ Lock primary reference:
 
 Receipt-publication primary reference:
 - https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information
+
+Receipt-retirement primary reference:
+- https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle
+- https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_disposition_info
