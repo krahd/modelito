@@ -5,7 +5,7 @@ does not prove namespace safety, future permissions, or exclusive process use.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes as C
 from ctypes import wintypes as W
 from dataclasses import dataclass
@@ -289,9 +289,11 @@ def _relative_open(api: _Win32, parent: int, name: str, *, directory: bool,
         C.POINTER(_ObjectAttributes), C.POINTER(_IoStatusBlock),
         C.c_void_p, W.ULONG, W.ULONG, W.ULONG, W.ULONG, C.c_void_p, W.ULONG,
     )
-    buffer = C.create_unicode_buffer(name)
-    # The restricted ASCII name uses one UTF-16 code unit per character.
-    native_name = _UnicodeString(2 * len(name), 2 * (len(name) + 1),
+    # Root traversal also accepts validated Unicode path components.
+    # UNICODE_STRING lengths are bytes, not Python code points.
+    encoded = name.encode("utf-16-le")
+    buffer = C.create_string_buffer(encoded + b"\0\0")
+    native_name = _UnicodeString(len(encoded), len(encoded) + 2,
                                  C.cast(buffer, C.c_void_p))
     attributes = _ObjectAttributes(
         C.sizeof(_ObjectAttributes), parent, C.pointer(native_name),
@@ -575,3 +577,131 @@ def retire_windows_private_receipt(
                              C.sizeof(delete_on_close)), "receipt_retirement_failed")
         # Only close the handle after successful disposition; never reopen or
         # mutate a potentially different object at this name.
+
+
+def _root_path_parts(path: str) -> tuple[str, list[str]]:
+    """Validate a bounded absolute DOS drive path without normalising it."""
+    if (type(path) is not str or len(path) > 4096
+            or re.match(r"^[A-Za-z]:\\", path) is None):
+        raise WindowsPrivateStateError("invalid_root_path")
+    parts = path[3:].split("\\")
+    if not 1 <= len(parts) <= 64:
+        raise WindowsPrivateStateError("invalid_root_path")
+    for part in parts:
+        try:
+            units = len(part.encode("utf-16-le")) // 2
+        except UnicodeEncodeError:
+            raise WindowsPrivateStateError("invalid_root_path") from None
+        if (not 1 <= units <= 255 or part.endswith((".", " "))
+                or any(ord(ch) < 32 or ch in '<>:"/|?*' for ch in part)
+                or re.fullmatch(r"(?i:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|"
+                                r"COM[1-9¹²³]|LPT[1-9¹²³])",
+                                part.split(".", 1)[0].rstrip(" "))):
+            raise WindowsPrivateStateError("invalid_root_path")
+    return path[:3], parts
+
+
+def _namespace_directory(api: _Win32, handle: int) -> WindowsPrivateHandleEvidence:
+    """Observe a local directory, without claiming its ACL is private."""
+    _require(api.file_type(handle) == 1, "unsupported_object")
+    info = _FileInfo()
+    _require(api.file_info(handle, C.byref(info)), "identity_unknown")
+    _require(not info.attributes & 0x0400, "reparse_point")
+    _require(info.attributes & 0x0010, "wrong_object_kind")
+    index = (int(info.index_high) << 32) | int(info.index_low)
+    _require(index != 0, "identity_unknown")
+    return WindowsPrivateHandleEvidence(int(info.volume), index, True)
+
+
+def _close_root_handle(api: _Win32, handle: int) -> None:
+    _require(api.close(handle), "root_close_failed")
+
+
+def _drive_root(api: _Win32, drive: str) -> int:
+    kernel = getattr(C, "WinDLL")("kernel32", use_last_error=True)
+    drive_type = _bind(kernel, "GetDriveTypeW", W.UINT, W.LPCWSTR)
+    _require(drive_type(drive) == 3, "unsupported_volume")  # DRIVE_FIXED
+    open_file = _bind(kernel, "CreateFileW", W.HANDLE, W.LPCWSTR,
+                      W.DWORD, W.DWORD, C.c_void_p, W.DWORD, W.DWORD, W.HANDLE)
+    # List/traverse/read attributes and SYNCHRONIZE; no backup privilege
+    # enabling, no DELETE access or share, no final reparse processing.
+    handle = open_file(drive, 0x001000A1, 3, None, 3, 0x02200000, None)
+    _require(handle and handle != C.c_void_p(-1).value, "root_open_failed")
+    try:
+        _namespace_directory(api, handle)
+        flags, filesystem = W.DWORD(), C.create_unicode_buffer(64)
+        _require(api.volume_info(handle, None, 0, None, None, C.byref(flags),
+                                 filesystem, len(filesystem)), "volume_unknown")
+        _require(flags.value & 8 and filesystem.value.upper() == "NTFS",
+                 "unsupported_volume")
+        final_path = _bind(kernel, "GetFinalPathNameByHandleW", W.DWORD,
+                           W.HANDLE, W.LPWSTR, W.DWORD, W.DWORD)
+        buffer = C.create_unicode_buffer(256)
+        length = final_path(handle, buffer, len(buffer), 1)  # VOLUME_NAME_GUID
+        # A drive letter redirected to a subdirectory (e.g. SUBST) is not
+        # a verified physical volume root. A network share has no volume GUID.
+        _require(0 < length < len(buffer) and re.fullmatch(
+            r"\\\\\?\\Volume\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}\\",
+            buffer.value, re.IGNORECASE), "unverified_volume_root")
+        return int(handle)
+    except BaseException:
+        _require(api.close(handle), "root_close_failed")
+        raise
+
+
+@contextmanager
+def open_windows_private_root(
+    path: str, *, create: bool = False,
+) -> Iterator[tuple[int, WindowsPrivateHandleEvidence]]:
+    """Hold a verified private directory reached without reparse traversal.
+
+    Accept only a bounded absolute local fixed-NTFS drive path. Hold the
+    volume root and every ancestor with no delete sharing; open one literal
+    component at a time. Intermediate directories must exist, need not be
+    private, and are never created or repaired. Only the final component
+    may be explicitly and exclusively created with a protected owner-only
+    descriptor. Existing final directories must already satisfy the private
+    handle contract. No path-based fallback, ACL repair or cleanup of a
+    failed creation. The returned handle is valid inside the context only.
+
+    This pins a namespace for the operation; it does not establish exclusive
+    service ownership, future path identity, or defence against privileged
+    or same-user nonparticipants. A stricter filesystem or sharing policy
+    can make the capability unavailable.
+    """
+    drive, parts = _root_path_parts(path)
+    if type(create) is not bool:
+        raise ValueError("create must be a boolean")
+    if os.name != "nt":
+        raise WindowsPrivateStateError("unsupported_platform")
+    api = _Win32()
+    # Refuse impersonation before even an attempted creation.
+    _current_sid(api)
+    with ExitStack() as stack:
+        parent = _drive_root(api, drive)
+        stack.callback(_close_root_handle, api, parent)
+        root_evidence = _namespace_directory(api, parent)
+        ancestors = [(parent, root_evidence)]
+        for part in parts[:-1]:
+            parent = _relative_open(api, parent, part, directory=True,
+                                    create=False, descriptor=None, access=0x001000A1)
+            stack.callback(_close_root_handle, api, parent)
+            observed = _namespace_directory(api, parent)
+            _require(observed.volume_serial == root_evidence.volume_serial,
+                     "namespace_identity_unknown")
+            ancestors.append((parent, observed))
+        # No DELETE access permits separate participating directory handles
+        # while retaining no-delete sharing. The final handle can create files.
+        if create:
+            with _private_descriptor(api) as descriptor:
+                handle = _relative_open(api, parent, parts[-1], directory=True,
+                                        create=True, descriptor=descriptor, access=0x001201BF)
+        else:
+            handle = _relative_open(api, parent, parts[-1], directory=True,
+                                    create=False, descriptor=None, access=0x001201BF)
+        stack.callback(_close_root_handle, api, handle)
+        evidence = inspect_windows_private_handle(handle, directory=True)
+        _require(evidence.volume_serial == root_evidence.volume_serial
+                 and all(_namespace_directory(api, h) == expected
+                         for h, expected in ancestors), "namespace_identity_unknown")
+        yield handle, evidence
