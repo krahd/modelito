@@ -53,6 +53,7 @@ __all__ = [
     "RuntimeReceipt",
     "RuntimeStartResult",
     "RuntimeStopResult",
+    "UnloadedModel",
 ]
 
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]*\Z")
@@ -253,6 +254,18 @@ class PreparedModel:
     version: str
     ready: bool = field(default=True, init=False)
     keep_alive: Literal["30m"] = field(default="30m", init=False)
+
+
+@dataclass(frozen=True)
+class UnloadedModel:
+    """Observed target absence in running inventory, not exclusive use or future state."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    model: str
+    digest: str
+    disposition: Literal["unloaded", "already_absent"]
 
 
 @dataclass(frozen=True)
@@ -1097,25 +1110,125 @@ class RuntimeManager:
         deadline = time.monotonic() + _timeout(timeout)
         token = _cancellation(cancellation)
         try:
-            data = self._request_object(
-                "/api/ps", deadline, token, limit=_MAX_INVENTORY_BYTES
-            )
-            result = tuple(
-                RunningModel(
-                    model.name,
-                    model.digest,
-                    model.size_bytes,
-                    _optional_bytes(entry, "size_vram"),
-                    _optional_bytes(entry, "context_length"),
-                    _optional_string(entry, "expires_at"),
-                    model.remote_model,
-                    model.remote_host,
-                )
-                for entry, model in _inventory_entries(data)
-            )
-            _remaining(deadline, token)
-            return result
+            return self._list_running_models(deadline, token)
         except Exception as exc:
+            raise _map_error(exc) from None
+
+    def _list_running_models(
+        self, deadline: float, token: CancellationToken
+    ) -> tuple[RunningModel, ...]:
+        data = self._request_object(
+            "/api/ps", deadline, token, limit=_MAX_INVENTORY_BYTES
+        )
+        result = tuple(
+            RunningModel(
+                model.name,
+                model.digest,
+                model.size_bytes,
+                _optional_bytes(entry, "size_vram"),
+                _optional_bytes(entry, "context_length"),
+                _optional_string(entry, "expires_at"),
+                model.remote_model,
+                model.remote_host,
+            )
+            for entry, model in _inventory_entries(data)
+        )
+        _remaining(deadline, token)
+        return result
+
+    def unload(
+        self,
+        model: str,
+        *,
+        expected_digest: str,
+        confirm_shared: bool,
+        timeout: float = 30.0,
+        cancellation: CancellationToken | None = None,
+    ) -> UnloadedModel:
+        """Explicitly unload one confirmed installed model, then observe absence.
+
+        The caller must warn about shared runtime use and explicitly confirm the
+        endpoint, name and previously observed installed digest. Fresh evidence
+        guards stale selections but Ollama has no atomic compare-and-unload API.
+        Neither a receipt nor an inventory snapshot proves exclusive use.
+        This does not delete model files, stop the service, or retry.
+        """
+        selected = _model(model)
+        if not isinstance(expected_digest, str) or not expected_digest.strip():
+            raise ValueError("expected_digest must be a previously observed model digest")
+        if confirm_shared is not True:
+            raise ValueError("Unloading requires explicit confirmation of shared runtime effects")
+        deadline = time.monotonic() + _timeout(timeout)
+        token = _cancellation(cancellation)
+
+        def relevant(entries: tuple[RunningModel, ...]) -> tuple[RunningModel, ...]:
+            return tuple(
+                entry for entry in entries
+                if _canonical_model(entry.name) == _canonical_model(selected)
+                or entry.digest == expected_digest
+            )
+
+        try:
+            snapshot = self._inspect(selected, deadline, token)
+            if snapshot.failure is not None:
+                raise RuntimeOperationError(
+                    snapshot.failure.message, code=snapshot.failure.code,
+                    status_code=snapshot.failure.status_code,
+                )
+            installed = snapshot.installed_model
+            if installed is None or installed.digest != expected_digest:
+                raise RuntimeOperationError(
+                    "Confirmed model digest is no longer verified", code="target_changed"
+                )
+            if installed.remote_model is not None or installed.remote_host is not None:
+                raise RuntimeOperationError("Remote model unload is unsupported", code="remote_model")
+            running = relevant(self._list_running_models(deadline, token))
+            if not running:
+                _remaining(deadline, token)
+                return UnloadedModel(
+                    self.provider, self.endpoint, self.application_id,
+                    selected, expected_digest, "already_absent",
+                )
+            if (
+                len(running) != 1
+                or _canonical_model(running[0].name) != _canonical_model(selected)
+                or running[0].digest != expected_digest
+            ):
+                raise RuntimeOperationError(
+                    "Running model identity is changed or ambiguous", code="target_changed"
+                )
+            if running[0].remote_model is not None or running[0].remote_host is not None:
+                raise RuntimeOperationError("Remote model unload is unsupported", code="remote_model")
+            native = self._request_object(
+                "/api/generate", deadline, token,
+                payload={"model": selected, "prompt": "", "keep_alive": 0, "stream": False},
+                limit=_MAX_INSPECTION_BYTES,
+            )
+            actual = _optional_string(native, "model")
+            if (
+                actual is None
+                or _canonical_model(actual) != _canonical_model(selected)
+                or native.get("done") is not True
+                or native.get("done_reason") != "unload"
+                or native.get("response") != ""
+                or native.get("thinking", "") != ""
+                or any(key in native for key in ("message", "tool_calls", "images", "choices", "candidates"))
+            ):
+                raise RuntimeOperationError(
+                    "Ollama unload acknowledgement is unverified", code="unverified"
+                )
+            if relevant(self._list_running_models(deadline, token)):
+                raise RuntimeOperationError(
+                    "Target absence in running inventory is unverified", code="unverified"
+                )
+            _remaining(deadline, token)
+            return UnloadedModel(
+                self.provider, self.endpoint, self.application_id,
+                selected, expected_digest, "unloaded",
+            )
+        except Exception as exc:
+            # An error after request delivery is ambiguous. Never retry or
+            # substitute another target, and never claim server cancellation.
             raise _map_error(exc) from None
 
     def _request_object(

@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-- A separate read-only running-model inventory candidate (`RuntimeManager.list_running_models`) queries `/api/ps` under the existing deadline/cancellation transport, retaining provider-reported memory counters and expiry separately from installed inventory and readiness. No model mutation or consumer activation is introduced. Focused regression cases are included; CI and native evidence remain pending.
+- The explicit shared-runtime unload candidate checks the confirmed installed digest and current running inventory before sending one no-prompt unload request. It requires a native unload acknowledgement and subsequent observed running-inventory absence; changed or ambiguous identities fail without mutation. No real model is unloaded by tests, and no consumer adoption, native acceptance or public release is claimed. Candidate CI is pending.
+
+- A separate read-only running-model inventory candidate (`RuntimeManager.list_running_models`) queries `/api/ps` under the existing deadline/cancellation transport, retaining provider-reported memory counters and expiry separately from installed inventory and readiness. No model mutation or consumer activation is introduced. All six applicable PR checks passed at `953c81c296abe83822f960a664b2f5f7e2143563`; native evidence remains pending.
 
 - [Runtime installation evidence candidate](docs/RUNTIME-INSTALLATION.md) separates read-only CLI discovery, explicit version verification and official user-mediated installation/update plans. A candidate or opened installer is not success; remote targets and unsupported platforms are refused. No script, installer, browser or service is started. Native installer execution, signature verification, BatLLM adoption and acceptance remain open. The first reviewed revision passed all six applicable remote checks: Python 3.10–3.12 each 1,209 passed / 5 skipped, Windows regressions 699 passed / 65 skipped, lint and actual Disk Organiser compatibility (27/27 in each environment). The follow-up adds resolved macOS GUI-link rejection and a real synthetic CLI subprocess test; its exact-head verification is tracked in PR #36.
 
