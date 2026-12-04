@@ -1,4 +1,4 @@
-"""Typed event values exist independently of deferred streaming transports."""
+"""Typed event values exist independently of provider streaming transports."""
 
 from dataclasses import FrozenInstanceError
 from typing import get_args
@@ -10,7 +10,6 @@ from modelito import (
     AnswerPart,
     ChatEvent,
     ChatFinished,
-    Client,
     ModelitoConfigurationError,
     ReasoningDelta,
     Response,
@@ -40,8 +39,6 @@ def test_public_event_union_preserves_closed_tags_and_exact_content():
     assert reasoning.text == "理由\n" and reasoning.reasoning_kind == "summary"
     assert reasoning.block_index == 4 and reasoning.source_id == "reasoning-item"
     assert finished.response is response
-    # Declaring event values does not advertise a route that is not implemented.
-    assert not hasattr(Client, "stream_events")
 
 
 @pytest.mark.parametrize(

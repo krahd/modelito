@@ -80,7 +80,7 @@ See the `docs/` folder for more details:
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — Core design, Provider Protocol, and SDK hierarchy
 - [USAGE.md](docs/USAGE.md) — Usage guide and examples
-- [TYPED-CHAT.md](docs/TYPED-CHAT.md) — Unreleased opt-in strict synchronous chat contract
+- [TYPED-CHAT.md](docs/TYPED-CHAT.md) — Unreleased strict native chat/generate and typed event streams
 - [RUNTIME-DOWNLOADS.md](docs/RUNTIME-DOWNLOADS.md) — Explicit candidate downloads, cancellation and inventory verification
 - [Inference compatibility inventory](docs/audits/INFERENCE-COMPATIBILITY-2026-12-04.md) — Pinned API/consumer boundaries and candidate validation scope
 - [LOCAL-RUNTIMES.md](docs/LOCAL-RUNTIMES.md) — Local runtime profiles, capabilities, and benchmarking

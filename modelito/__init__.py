@@ -17,6 +17,7 @@ else:
 from .basert import BaseRTProvider
 from .claude import ClaudeProvider
 from .client import Client
+from .chat_stream import ChatEventStream
 from .config import load_config, parse_host_port
 from .connector import OllamaConnector
 from .doctor import ProviderStatus, check_provider_ready, format_provider_status
@@ -132,6 +133,7 @@ from .provider import (
     Provider,
     RawChatProvider,
     TypedChatProvider,
+    TypedStreamProvider,
 )
 from .provider_registry import get_provider_capabilities
 from .timeout import estimate_remote_timeout, estimate_remote_timeout_details
@@ -163,6 +165,8 @@ __all__ = [
     "EmbeddingProvider",
     "ChatProvider",
     "TypedChatProvider",
+    "TypedStreamProvider",
+    "ChatEventStream",
     "get_provider_capabilities",
     "RawChatProvider",
     "MessageInput",

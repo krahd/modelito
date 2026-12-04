@@ -22,6 +22,7 @@ from typing import (
 )
 
 from .messages import ChatOptions, Message, Response
+from .chat_stream import ChatEventStream
 
 
 class OpenAIMessageDict(TypedDict):
@@ -118,6 +119,21 @@ class TypedChatProvider(Protocol):
         *,
         options: ChatOptions,
     ) -> Response: ...
+
+
+@runtime_checkable
+class TypedStreamProvider(Protocol):
+    """Explicit strict event streaming, separate from legacy text streams."""
+
+    supports_typed_stream: bool
+
+    def stream_typed(
+        self,
+        messages: Iterable[MessageInput],
+        settings: Optional[Dict[str, Any]] = None,
+        *,
+        options: ChatOptions,
+    ) -> ChatEventStream: ...
 
 
 @runtime_checkable

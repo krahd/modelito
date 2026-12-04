@@ -1,0 +1,589 @@
+"""Native typed chat/generate parity, terminal validation and stream cleanup."""
+
+from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import threading
+import time
+import traceback
+
+import pytest
+
+from modelito import (
+    AnswerDelta,
+    ChatFinished,
+    ChatOptions,
+    Client,
+    Message,
+    ModelitoBadResponseError,
+    ModelitoConfigurationError,
+    ModelitoProviderError,
+    ModelitoTimeoutError,
+    ModelitoUnsupportedCapabilityError,
+    ReasoningDelta,
+    get_provider_capabilities,
+)
+from modelito.ollama import OllamaProvider
+
+
+def frame(*, generate=False, answer=None, thinking=None, done=False, **metadata):
+    result = {"model": "qwen3:latest", "done": done, **metadata}
+    carrier = result if generate else {}
+    if answer is not None:
+        carrier["response" if generate else "content"] = answer
+    if thinking is not None:
+        carrier["thinking"] = thinking
+    if not generate and carrier:
+        result["message"] = carrier
+    return result
+
+
+def wire_line(value):
+    if isinstance(value, bytes):
+        return value
+    return json.dumps(value, ensure_ascii=False).encode("utf-8") + b"\n"
+
+
+@pytest.fixture
+def native_stream(monkeypatch):
+    state = {"frames": [], "calls": [], "closed": False, "reads": 0}
+
+    class Transport:
+        def __init__(self):
+            self.lines = iter(wire_line(item) for item in state["frames"])
+
+        def readline(self):
+            state["reads"] += 1
+            return next(self.lines, b"")
+
+    @contextmanager
+    def opened(request, timeout, **kwargs):
+        assert kwargs["follow_redirects"] is False
+        assert kwargs["cancellation"].cancelled is False
+        state["calls"].append((request.full_url, json.loads(request.data), timeout))
+        try:
+            yield Transport()
+        finally:
+            state["closed"] = True
+
+    monkeypatch.setattr("modelito.ollama.urlopen", opened)
+    return state
+
+
+def stream(*, generate=False, settings=None, options=None, provider=None):
+    client = Client(provider or OllamaProvider(model="qwen3"))
+    return client.stream_events(
+        [] if generate else [Message("user", " exact\n")],
+        settings=settings,
+        options=options,
+    )
+
+
+@pytest.mark.parametrize("generate", [False, True])
+@pytest.mark.parametrize("capture_reasoning", [False, True])
+@pytest.mark.parametrize("capture_raw", [False, True])
+def test_sync_stream_parity_from_same_native_fixture(
+    native_stream,
+    monkeypatch,
+    generate,
+    capture_reasoning,
+    capture_raw,
+):
+    frames = [
+        frame(generate=generate, thinking="考"),
+        frame(generate=generate, answer=" M", thinking="慮"),
+        frame(generate=generate),
+        frame(
+            generate=generate,
+            answer="\n",
+            done=True,
+            done_reason="stop",
+            prompt_eval_count=7,
+            eval_count=11,
+        ),
+    ]
+    native_stream["frames"] = [b"\n", frames[0], b" \n", *frames[1:]]
+    options = ChatOptions(capture_reasoning=capture_reasoning, capture_raw=capture_raw)
+    settings = {"prompt": " native prompt\n"} if generate else {}
+    events = stream(generate=generate, settings=settings, options=options)
+    assert native_stream["calls"] == []
+    observed = []
+    with events:
+        for event in events:
+            observed.append(event)
+            if isinstance(event, ChatFinished):
+                assert native_stream["closed"] is True
+    result = observed[-1].response
+    assert events.response is result and events.closed
+    assert [item.sequence for item in observed] == list(range(len(observed)))
+    assert (
+        "".join(item.text for item in observed if isinstance(item, AnswerDelta))
+        == " M\n"
+    )
+    assert "".join(
+        item.text for item in observed if isinstance(item, ReasoningDelta)
+    ) == ("考慮" if capture_reasoning else "")
+    assert result.text == " M\n"
+    assert result.reasoning_text == ("考慮" if capture_reasoning else None)
+    assert result.reasoning_status == (
+        "available" if capture_reasoning else "not_requested"
+    )
+    assert (result.tokens_in, result.tokens_out, result.reasoning_tokens) == (
+        7,
+        11,
+        None,
+    )
+    assert result.raw == (frames if capture_raw else None)
+    assert len(native_stream["calls"]) == 1
+    path, payload, _timeout = native_stream["calls"][0]
+    assert path.endswith("/api/generate" if generate else "/api/chat")
+    assert payload["stream"] is True and "think" not in payload
+    if generate:
+        assert payload["prompt"] == " native prompt\n" and "messages" not in payload
+    else:
+        assert payload["messages"] == [{"role": "user", "content": " exact\n"}]
+
+    complete = frame(
+        generate=generate,
+        answer=" M\n",
+        thinking="考慮",
+        done=True,
+        done_reason="stop",
+        prompt_eval_count=7,
+        eval_count=11,
+    )
+    sync_calls = []
+
+    def post(url, payload, **kwargs):
+        sync_calls.append((url, payload, kwargs))
+        return deepcopy(complete)
+
+    monkeypatch.setattr("modelito.ollama.json_post", post)
+    synchronous = Client("ollama", model="qwen3").chat(
+        [] if generate else [Message("user", " exact\n")],
+        settings,
+        options=options,
+    )
+    assert len(sync_calls) == 1 and sync_calls[0][1]["stream"] is False
+    assert replace(synchronous, raw=result.raw) == result
+    assert result.api_family == ("ollama-generate" if generate else "ollama-chat")
+    assert result.adapter_version == (
+        "ollama-native-generate-v1" if generate else "ollama-native-chat-v1"
+    )
+
+
+@pytest.mark.parametrize("generate", [False, True])
+def test_terminal_metadata_only_chunk_keeps_prior_text_and_late_usage(
+    native_stream, generate
+):
+    native_stream["frames"] = [
+        frame(generate=generate, answer="M"),
+        frame(generate=generate, done=True, done_reason="stop", eval_count=0),
+    ]
+    events = list(stream(generate=generate))
+    assert events[-1].response.text == "M"
+    assert events[-1].response.tokens_out == 0 and events[-1].response.tokens_in is None
+
+
+@pytest.mark.parametrize(
+    "reason,answer,status",
+    [
+        ("length", "M", "incomplete"),
+        ("stop", "", "no_answer"),
+        (None, "M", "unknown"),
+        ("new", "M", "unknown"),
+        ("load", "", "unknown"),
+    ],
+)
+@pytest.mark.parametrize("generate", [False, True])
+def test_terminal_outcomes_are_not_promoted_by_text(
+    native_stream, reason, answer, status, generate
+):
+    native_stream["frames"] = [
+        frame(
+            generate=generate,
+            answer=answer,
+            thinking="B",
+            done=True,
+            done_reason=reason,
+        )
+    ]
+    result = list(
+        stream(generate=generate, options=ChatOptions(capture_reasoning=True))
+    )[-1].response
+    assert (
+        result.text == answer
+        and result.status == status
+        and result.reasoning_text == "B"
+    )
+
+
+@pytest.mark.parametrize(
+    "reason,status", [("stop", "tool_call"), ("length", "incomplete")]
+)
+def test_tool_request_in_an_earlier_chunk_remains_non_executable(
+    native_stream, reason, status
+):
+    first = frame(answer="M")
+    first["message"]["tool_calls"] = [{"function": {"name": "move", "arguments": {}}}]
+    native_stream["frames"] = [first, frame(done=True, done_reason=reason)]
+    assert list(stream())[-1].response.status == status
+
+
+def test_identical_native_fragments_are_deltas_not_deduplicated_snapshots(
+    native_stream,
+):
+    native_stream["frames"] = [
+        frame(answer="M"),
+        frame(answer="M"),
+        frame(done=True, done_reason="stop"),
+    ]
+    assert list(stream())[-1].response.text == "MM"
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        b"not JSON private-sentinel\n",
+        b'data: {"done":true}\n',
+        b"\xff\n",
+        b'{"model":"qwen3","done":false,"done":true}\n',
+        b'{"model":"qwen3","done":true,"message":{"content":NaN}}\n',
+        b'{"model":"qwen3","done":true,"unknown":1e999}\n',
+        [],
+        {"error": "private-sentinel"},
+        {"model": "different", "done": False, "message": {"content": "B"}},
+        {"model": "qwen3", "done": 1, "message": {"content": "B"}},
+        {"model": "qwen3", "message": {"content": "B"}},
+        frame(answer="B", done_reason="stop"),
+        {"model": "qwen3", "done": True, "message": None},
+        {"model": "qwen3", "done": True, "message": {"content": 4}},
+        {"model": "qwen3", "done": True, "message": {"thinking": None}},
+        {"model": "qwen3", "done": True, "message": {"role": "user", "content": "B"}},
+        {"model": "qwen3", "done": True, "message": {"tool_calls": None}},
+        {"model": "qwen3", "done": True, "message": {"images": ["private-sentinel"]}},
+        frame(done=True, done_reason=[]),
+        frame(done=True, eval_count=True),
+        frame(done=True, prompt_eval_count=-1),
+        frame(done=True, choices=[{}, {}]),
+        frame(done=True, response="from another API"),
+    ],
+)
+def test_malformed_late_event_fails_without_finished_and_closes(native_stream, broken):
+    native_stream["frames"] = [frame(answer="M"), broken]
+    events = stream()
+    assert next(events) == AnswerDelta(0, "M")
+    with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)) as caught:
+        list(events)
+    assert "private-sentinel" not in "".join(traceback.format_exception(caught.value))
+    assert native_stream["closed"] and events.closed and events.response is None
+    assert len(native_stream["calls"]) == 1
+
+
+def test_premature_eof_does_not_return_an_incomplete_success(native_stream):
+    native_stream["frames"] = [frame(answer="M")]
+    events = stream()
+    assert next(events).text == "M"
+    with pytest.raises(ModelitoBadResponseError, match="before done"):
+        next(events)
+    assert events.response is None and native_stream["closed"]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("tool_calls", [{"function": {"name": "move", "arguments": {}}}]),
+        ("images", ["unsupported-image"]),
+    ],
+)
+def test_misplaced_native_chat_channels_cannot_become_executable_answers(
+    native_stream,
+    monkeypatch,
+    field,
+    value,
+):
+    native = frame(answer="M", done=True, done_reason="stop")
+    native[field] = value
+    native_stream["frames"] = [native]
+    with pytest.raises(ModelitoBadResponseError):
+        list(stream())
+    monkeypatch.setattr(
+        "modelito.ollama.json_post", lambda *args, **kwargs: deepcopy(native)
+    )
+    with pytest.raises(ModelitoBadResponseError):
+        Client("ollama", model="qwen3").chat(["M"], options=ChatOptions())
+
+
+def test_closing_after_terminal_text_but_before_finished_has_no_result(native_stream):
+    native_stream["frames"] = [frame(answer="M", done=True, done_reason="stop")]
+    with stream() as events:
+        assert next(events).text == "M"
+    assert events.response is None and native_stream["closed"]
+
+
+@pytest.mark.parametrize(
+    "generate,settings",
+    [
+        (False, {"prompt": "cannot flatten history"}),
+        (False, {"system": "cannot replace roles"}),
+        (False, {"stream": False}),
+        (False, {"stream": 1}),
+        (True, {"images": []}),
+        (True, {"prompt": None}),
+        (True, {"system": 3}),
+        (True, {"suffix": []}),
+        (True, {"raw": "false"}),
+        (True, {"tools": []}),
+        (True, {"context": [1, 2]}),
+    ],
+)
+def test_route_specific_settings_fail_before_start(native_stream, generate, settings):
+    with pytest.raises(ModelitoConfigurationError):
+        stream(generate=generate, settings=settings)
+    assert native_stream["calls"] == []
+
+
+def test_continuation_remains_unsupported_before_stream_start(native_stream):
+    with pytest.raises(ModelitoUnsupportedCapabilityError):
+        stream(options=ChatOptions(capture_continuation=True))
+    assert native_stream["calls"] == []
+
+
+def test_empty_history_generate_uses_empty_prompt_and_preserves_text_settings(
+    native_stream,
+):
+    native_stream["frames"] = [frame(generate=True, done=True, done_reason="load")]
+    result = list(
+        stream(
+            generate=True,
+            settings={
+                "system": " sys\n",
+                "suffix": " fin ",
+                "raw": True,
+                "max_tokens": 8,
+            },
+        )
+    )[-1].response
+    assert result.status == "unknown" and result.text == ""
+    assert native_stream["calls"][0][1] == {
+        "model": "qwen3",
+        "stream": True,
+        "prompt": "",
+        "system": " sys\n",
+        "suffix": " fin ",
+        "raw": True,
+        "options": {"num_predict": 8},
+    }
+    assert get_provider_capabilities("ollama") == frozenset(
+        {
+            "typed_chat",
+            "typed_generate",
+            "typed_stream",
+        }
+    )
+
+
+def test_request_endpoint_model_settings_and_one_shot_input_are_frozen(native_stream):
+    native_stream["frames"] = [frame(answer="M", done=True, done_reason="stop")]
+    provider = OllamaProvider(model="qwen3", host="http://example.test", port=1234)
+    settings = {"options": {"seed": 7}}
+    consumed = []
+
+    def messages():
+        consumed.append(True)
+        yield Message("user", " exact\n")
+
+    events = Client(provider).stream_events(messages(), settings)
+    provider.model, provider.host, provider.port = (
+        "different",
+        "http://wrong.test",
+        4321,
+    )
+    settings["options"]["seed"] = 8
+    result = list(events)[-1].response
+    assert consumed == [True]
+    assert native_stream["calls"][0][0] == "http://example.test:1234/api/chat"
+    assert native_stream["calls"][0][1]["options"] == {"seed": 7}
+    assert result.requested_model == "qwen3"
+
+
+@pytest.mark.parametrize("generate", [False, True])
+def test_empty_explicit_url_port_is_not_replaced_by_a_default(native_stream, generate):
+    provider = OllamaProvider(model="qwen3", host="http://runtime.example:/proxy")
+    with pytest.raises(ModelitoConfigurationError):
+        stream(generate=generate, provider=provider)
+    assert native_stream["calls"] == []
+
+
+@pytest.fixture
+def wire_stream():
+    state = {
+        "requests": [],
+        "chunks": [],
+        "delay": 0.0,
+        "before_headers": False,
+        "release": threading.Event(),
+        "started": threading.Event(),
+        "written": threading.Event(),
+        "status": 200,
+        "location": None,
+        "show": {},
+        "stall_show": False,
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            state["requests"].append((self.path, payload))
+            state["started"].set()
+            if state["before_headers"] or (
+                self.path == "/api/show" and state["stall_show"]
+            ):
+                state["release"].wait(2)
+            if self.path == "/api/show":
+                chunks = [json.dumps(state["show"]).encode()]
+            else:
+                chunks = state["chunks"]
+            self.send_response(state["status"])
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Connection", "close")
+            if state["location"]:
+                self.send_header("Location", state["location"])
+            self.end_headers()
+            try:
+                for chunk in chunks:
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+                    state["written"].set()
+                    if state["delay"]:
+                        time.sleep(state["delay"])
+                if not self.path.endswith("/api/show"):
+                    state["release"].wait(2)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                self.close_connection = True
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01))
+    worker.start()
+    yield server.server_port, state
+    state["release"].set()
+    server.shutdown()
+    server.server_close()
+    worker.join(timeout=2)
+    assert not worker.is_alive()
+
+
+def connected_stream(port, *, timeout=1, settings=None):
+    return Client(
+        "ollama", model="qwen3", host="http://127.0.0.1", port=port, timeout=timeout
+    ).stream_events(["M"], settings=settings)
+
+
+def test_split_utf8_ndjson_and_final_payload_use_real_transport_once(wire_stream):
+    port, state = wire_stream
+    body = wire_line(frame(answer="á不")) + wire_line(
+        frame(answer="動\n", done=True, done_reason="stop", eval_count=3)
+    )
+    state["chunks"] = [bytes([byte]) for byte in body]
+    events = list(connected_stream(port))
+    assert events[-1].response.text == "á不動\n"
+    assert events[-1].response.tokens_out == 3 and len(state["requests"]) == 1
+
+
+@pytest.mark.parametrize("before_headers", [False, True])
+def test_close_interrupts_an_active_read_or_connection_without_finished(
+    wire_stream, before_headers
+):
+    port, state = wire_stream
+    state["before_headers"] = before_headers
+    state["chunks"] = [b'{"model":"qwen3","message":']
+    events = connected_stream(port)
+    received, failures = [], []
+
+    def consume():
+        try:
+            received.extend(events)
+        except Exception as exc:
+            failures.append(exc)
+
+    reader = threading.Thread(target=consume)
+    reader.start()
+    assert state["started"].wait(1)
+    if not before_headers:
+        assert state["written"].wait(1)
+    started = time.monotonic()
+    events.close()
+    assert time.monotonic() - started < 0.2
+    reader.join(timeout=0.5)
+    assert not reader.is_alive() and failures == [] and received == []
+    assert events.response is None and events.server_cancellation == "unknown"
+    assert len(state["requests"]) == 1
+
+
+def test_close_interrupts_thinking_inspection_before_generation(wire_stream):
+    port, state = wire_stream
+    state["stall_show"] = True
+    events = connected_stream(port, settings={"think": True})
+    result = []
+    reader = threading.Thread(target=lambda: result.extend(events))
+    reader.start()
+    assert state["started"].wait(1)
+    events.close()
+    reader.join(timeout=0.5)
+    assert not reader.is_alive() and result == []
+    assert [path for path, _payload in state["requests"]] == ["/api/show"]
+
+
+def test_total_deadline_bounds_a_trickling_partial_line(wire_stream):
+    port, state = wire_stream
+    state["chunks"] = [b" "] * 50
+    state["delay"] = 0.01
+    events = connected_stream(port, timeout=0.05)
+    started = time.monotonic()
+    with pytest.raises(ModelitoTimeoutError):
+        next(events)
+    assert time.monotonic() - started < 0.4
+    assert events.closed and events.response is None and len(state["requests"]) == 1
+
+
+def test_consumer_pause_is_inside_total_deadline(wire_stream):
+    port, state = wire_stream
+    state["chunks"] = [
+        wire_line(frame(answer="M")),
+        wire_line(frame(done=True, done_reason="stop")),
+    ]
+    events = connected_stream(port, timeout=0.04)
+    assert next(events).text == "M"
+    time.sleep(0.06)
+    with pytest.raises(ModelitoTimeoutError):
+        next(events)
+    assert events.response is None and events.closed
+
+
+def test_context_exit_after_delta_closes_promptly_while_server_is_stalled(wire_stream):
+    port, state = wire_stream
+    state["chunks"] = [wire_line(frame(answer="M"))]
+    started = time.monotonic()
+    with connected_stream(port) as events:
+        assert next(events).text == "M"
+    assert time.monotonic() - started < 0.3
+    assert events.response is None and len(state["requests"]) == 1
+
+
+def test_native_redirect_is_not_followed(wire_stream):
+    port, state = wire_stream
+    state.update(status=307, location=f"http://127.0.0.1:{port}/redirected")
+    events = connected_stream(port)
+    with pytest.raises(ModelitoProviderError):
+        next(events)
+    assert [path for path, _payload in state["requests"]] == ["/api/chat"]
+    assert events.response is None and events.closed

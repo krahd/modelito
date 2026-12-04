@@ -7,7 +7,8 @@ import math
 import hashlib
 import queue
 from urllib.parse import urlsplit
-from ._http_deadline import urlopen
+from ._http_deadline import CancellationToken, urlopen
+from ._strict_json import loads as strict_json_loads
 from urllib.request import Request
 import time
 import asyncio
@@ -1566,6 +1567,7 @@ def json_post(
     *,
     follow_redirects: bool = True,
     strict_json: bool = False,
+    cancellation: Optional[CancellationToken] = None,
 ) -> Dict[str, Any]:
     """POST JSON with deadline/retry policy and opt-in strict protocol parsing.
 
@@ -1582,24 +1584,13 @@ def json_post(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        transport_options = {} if follow_redirects else {"follow_redirects": False}
+        transport_options: Dict[str, Any] = {} if follow_redirects else {"follow_redirects": False}
+        if cancellation is not None:
+            transport_options["cancellation"] = cancellation
         with urlopen(request, timeout=merged_policy.timeout, **transport_options) as response:
             body = response.read().decode("utf-8")
         if strict_json and body:
-            def unique_object(pairs):
-                result = {}
-                for key, value in pairs:
-                    if key in result:
-                        raise ValueError("Duplicate JSON key")
-                    result[key] = value
-                return result
-
-            def invalid_constant(value):
-                raise ValueError("Non-finite JSON number")
-
-            return json.loads(
-                body, object_pairs_hook=unique_object, parse_constant=invalid_constant
-            )
+            return strict_json_loads(body)
         return json.loads(body) if body else {}
 
     try:

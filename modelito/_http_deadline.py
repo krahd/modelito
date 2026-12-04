@@ -1,10 +1,13 @@
 """Private HTTP transport with a wall-clock deadline, including partial reads."""
 
 from contextlib import contextmanager
+import errno
 import http.client
+import io
 import math
 import ipaddress
 import queue
+import select
 import socket
 import ssl
 import threading
@@ -118,6 +121,121 @@ def urlopen(url, timeout=60.0, *, cancellation=None, follow_redirects=True):
             raise TimeoutError("HTTP request deadline exceeded")
         return budget
 
+    def wait_for_socket(sock, *, writing=False):
+        # On Windows, closing a socket from another thread need not wake the
+        # select inside a blocking recv. Short waits observe cancellation even
+        # when the peer keeps its connection open after our shutdown.
+        while True:
+            interval = min(remaining(), 0.05)
+            readable, writable, exceptional = select.select(
+                [] if writing else [sock], [sock] if writing else [], [sock], interval
+            )
+            remaining()
+            if readable or writable or exceptional:
+                return
+
+    def socket_call(sock, operation, *, writing=False):
+        # Try the operation before select: TLS may already have decoded bytes
+        # buffered even when the underlying TCP socket is not readable.
+        while True:
+            remaining()
+            try:
+                result = operation()
+            except ssl.SSLWantReadError:
+                wait_for_socket(sock)
+            except ssl.SSLWantWriteError:
+                wait_for_socket(sock, writing=True)
+            except (BlockingIOError, InterruptedError):
+                wait_for_socket(sock, writing=writing)
+            else:
+                remaining()
+                return result
+
+    class ResponseReader(io.RawIOBase):
+        def __init__(self, sock):
+            super().__init__()
+            self._sock = sock
+            self._owner = None
+            # Retain socket lifetime using the public makefile contract. Read
+            # directly below: retrying a timed-out SocketIO poisons its buffer.
+            self._owner = sock.makefile("rb", buffering=0)
+            sock.setblocking(False)
+
+        def readable(self):
+            return True
+
+        def fileno(self):
+            if self._owner is None:
+                raise ValueError("HTTP response has no socket owner")
+            return self._owner.fileno()
+
+        def readinto(self, buffer):
+            if self.closed:
+                raise ValueError("Read from closed HTTP response")
+            if not buffer:
+                return 0
+            return socket_call(self._sock, lambda: self._sock.recv_into(buffer))
+
+        def close(self):
+            if not self.closed:
+                try:
+                    if self._owner is not None:
+                        self._owner.close()
+                finally:
+                    super().close()
+
+    class ResponseSocket:
+        def __init__(self, sock):
+            self._sock = sock
+
+        def makefile(self, mode):
+            if mode != "rb":
+                raise ValueError("HTTP response requires a binary reader")
+            return io.BufferedReader(ResponseReader(self._sock))
+
+    class Response(http.client.HTTPResponse):
+        def __init__(self, sock, *args, **kwargs):
+            super().__init__(
+                ResponseSocket(sock) if cancellation is not None else sock,
+                *args, **kwargs,
+            )
+
+    class SendSocket:
+        def __init__(self, sock):
+            self._sock = sock
+
+        def sendall(self, data):
+            # Advance only by the known sent count. Retrying builtin sendall
+            # after a timeout could duplicate a partly transmitted request.
+            self._sock.setblocking(False)
+            view = memoryview(data).cast("B")
+            while view:
+                sent = socket_call(
+                    self._sock, lambda: self._sock.send(view), writing=True
+                )
+                if sent == 0:
+                    raise ConnectionError("HTTP socket closed during send")
+                view = view[sent:]
+
+    class CancellableConnection:
+        response_class = Response
+
+        def send(self, data):
+            if cancellation is None:
+                return super().send(data)
+            if self.sock is None:
+                if self.auto_open:
+                    self.connect()
+                else:
+                    raise http.client.NotConnected()
+            original = self.sock
+            self.sock = SendSocket(original)
+            try:
+                # Retain stdlib body iteration, encoding and audit behaviour.
+                return super().send(data)
+            finally:
+                self.sock = original
+
     def create_connection(address, timeout=None, source_address=None, **kwargs):
         host, port = address
         # System DNS calls have no cancellation API. Bound the caller's wait;
@@ -166,10 +284,28 @@ def urlopen(url, timeout=60.0, *, cancellation=None, follow_redirects=True):
             with lock:
                 sockets.append(sock)
             try:
-                sock.settimeout(min(budget, remaining()))
                 if source_address:
                     sock.bind(source_address)
-                sock.connect(target)
+                if cancellation is None:
+                    sock.settimeout(min(budget, remaining()))
+                    sock.connect(target)
+                else:
+                    sock.setblocking(False)
+                    remaining()
+                    result = sock.connect_ex(target)
+                    pending = {
+                        getattr(errno, name)
+                        for name in (
+                            "EINPROGRESS", "EWOULDBLOCK", "EALREADY", "EINTR",
+                            "WSAEWOULDBLOCK", "WSAEINPROGRESS", "WSAEALREADY",
+                        )
+                        if hasattr(errno, name)
+                    }
+                    if result in pending:
+                        wait_for_socket(sock, writing=True)
+                        result = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                    if result:
+                        raise OSError(result, "HTTP connection failed")
                 remaining()
                 return sock
             except OSError as exc:
@@ -179,12 +315,12 @@ def urlopen(url, timeout=60.0, *, cancellation=None, follow_redirects=True):
             raise error
         raise OSError("No addresses for HTTP endpoint")
 
-    class Connection(http.client.HTTPConnection):
+    class Connection(CancellableConnection, http.client.HTTPConnection):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._create_connection = create_connection
 
-    class TLSConnection(http.client.HTTPSConnection):
+    class TLSConnection(CancellableConnection, http.client.HTTPSConnection):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._create_connection = create_connection
@@ -199,8 +335,12 @@ def urlopen(url, timeout=60.0, *, cancellation=None, follow_redirects=True):
                     do_handshake_on_connect=False,
                 )
                 sockets.append(self.sock)
-            self.sock.settimeout(remaining())
-            self.sock.do_handshake()
+            if cancellation is None:
+                self.sock.settimeout(remaining())
+                self.sock.do_handshake()
+            else:
+                self.sock.setblocking(False)
+                socket_call(self.sock, self.sock.do_handshake)
             remaining()
 
     class HTTP(HTTPHandler):

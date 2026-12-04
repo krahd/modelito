@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Repair cross-platform explicit HTTP cancellation using bounded nonblocking
+  socket waits, preserving partial writes and TLS/proxy handling without
+  request replay. Legacy calls without a cancellation token retain their
+  transport behaviour.
+
+- Complete strict typed native Ollama generate and `Client.stream_events` with
+  closeable event streams, separate answer/reasoning deltas, exact assembly and
+  one verified final Response. Total deadlines include inspection, consumer
+  pauses and cleanup; cancellation/cleanup failures cannot publish a result.
+- Share typed synchronous/streaming native mapping and strict JSON parsing.
+  Reject misplaced output channels and invalid explicit URL ports; dispose
+  invalid third-party streams and preserve primary errors during cleanup.
+  Legacy text/raw/serve/recording contracts remain available and tested.
+
 - Add explicit native Ollama downloads and endpoint-bound inventory through
   `modelito.runtime.RuntimeManager`. Downloads have a total deadline, active
   cancellation, per-layer progress and terminal inventory verification, with

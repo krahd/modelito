@@ -182,6 +182,7 @@ def test_direct_provider_strict_configuration_retains_caller_intent(native, stri
     {"host": "http://localhost?key=secret"}, {"host": "http://localhost#fragment"},
     {"host": "ftp://localhost"}, {"host": ""}, {"host": "http://local host"},
     {"host": "http://localhost:0"}, {"port": 0}, {"port": True}, {"port": "11434"},
+    {"host": "http://localhost:/proxy"}, {"host": "http://[::1]:"},
 ])
 def test_typed_endpoint_rejects_silently_dropped_configuration(native, configuration):
     provider = OllamaProvider(model="qwen3", **configuration)
@@ -258,11 +259,9 @@ def test_missing_thinking_metadata_remains_unknown(monkeypatch):
     assert result.provider_metadata["thinking_control"] == {"requested": True, "capability": "unknown"}
 
 
-def test_unknown_constructor_empty_history_and_continuation_are_rejected(native):
+def test_unknown_constructor_and_continuation_are_rejected(native):
     with pytest.raises(ModelitoConfigurationError):
         OllamaProvider(model="qwen3", other=1).chat_typed(["x"], options=ChatOptions())
-    with pytest.raises(ModelitoUnsupportedCapabilityError):
-        OllamaProvider(model="qwen3").chat_typed([], options=ChatOptions())
     with pytest.raises(ModelitoUnsupportedCapabilityError):
         chat(ChatOptions(capture_continuation=True))
     with pytest.raises(ModelitoConfigurationError):
