@@ -40,3 +40,8 @@ def test_source_mismatch_is_rejected(packages, kind):
         (installed / "nested" / "helper.py").write_bytes(b"x = 3\n")
     with pytest.raises(RuntimeError, match=f"{kind}=\\["):
         _checker.verify_sources(source, installed)
+
+
+def test_empty_source_is_rejected(tmp_path):
+    with pytest.raises(RuntimeError, match="Source package is empty"):
+        _checker.verify_sources(tmp_path, tmp_path)
