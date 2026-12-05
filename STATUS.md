@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-05 00:09
+Last updated: 2026-12-05 03:16
 
 ## Project purpose
 
@@ -11,6 +11,8 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+- Strict discovery #62 merged at `29c43fe6f0f0942c5b940bb3e030816b2d683c6d`; six applicable checks passed, including 1461/67 on Python 3.12, 999/79 on Windows and 54 Disk Organiser checks. All six changed blobs match the reviewed candidate; main CI pending. The package verification candidate adds sdist-to-wheel build, metadata checks and a clean isolated no-dependency wheel installation with exact Python source comparison and candidate capability smoke. It also repairs the tag workflow's checkout-shadowed import gate. No tag, version bump or publication; exact-head CI and native acceptance remain pending.
 
 - Strict installation discovery candidate enumerates absolute PATH entries in order, skips empty/relative/current-directory candidates, and retains common platform locations. The legacy public lookup is unchanged. Three focused regression cases cover shadowing, order and legacy compatibility; exact-head CI pending. The verified upstream #61 main-push CI passed all seven jobs; BatLLM #87 refreshed candidate verification, with 701/2 on Linux/macOS and 686/17 on Windows. Native installer/signature/GUI acceptance and release activation remain open.
 
@@ -659,4 +661,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-05 00:09
+Last updated: 2026-12-05 03:16
