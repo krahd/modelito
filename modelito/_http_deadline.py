@@ -138,10 +138,33 @@ def read_ndjson_tail(response: Any, remaining: Callable[[], float]) -> bytes | N
     Return the first contradictory non-whitespace record for route-specific
     error handling. Do not drain after a contradiction. A fixed-length
     HTTPResponse.readline can return EOF without raising IncompleteRead;
-    check its remaining declared length explicitly. Chunked reads themselves
-    raise on a missing terminating chunk. Keep the original deadline.
+    check its remaining declared length explicitly. For chunked responses,
+    avoid readline's peek path, which can suppress IncompleteRead. Keep the
+    original deadline.
     """
     budget = 64 * 1024
+    if getattr(response, "chunked", False):
+        pending = bytearray()
+        while True:
+            remaining()
+            piece = response.read1(min(8192, budget + 1))
+            remaining()
+            if not piece:
+                # A previous readline (e.g. terminal without a newline) may
+                # already have suppressed a framing error and closed the
+                # response. A valid zero chunk resets chunk_left to None.
+                if response.chunk_left is not None:
+                    raise http.client.IncompleteRead(b"")
+                return bytes(pending) if pending.strip(b" \t\r\n") else None
+            budget -= len(piece)
+            if budget < 0:
+                raise ValueError("NDJSON terminal padding exceeds size limit")
+            pending.extend(piece)
+            while (end := pending.find(b"\n")) >= 0:
+                line = bytes(pending[:end + 1])
+                del pending[:end + 1]
+                if line.strip(b" \t\r\n"):
+                    return line
     while True:
         remaining()
         line = response.readline(budget + 1)
@@ -166,13 +189,16 @@ class _NoRedirect(HTTPRedirectHandler):
 def urlopen(
     url, timeout=60.0, *, cancellation=None, follow_redirects=True,
     use_proxies=True, resolved_addresses=None, on_connection=None,
+    strict_ndjson=False,
 ):
     """Open one request with a total deadline and optional cancellation.
 
     Existing callers retain urllib's redirect behaviour. Strict callers can
     refuse redirects to preserve the explicitly selected endpoint. Local
     lifecycle operations disable proxies and supply checked, frozen addresses
-    bound to the original host and port. Default HTTP behaviour is unchanged.
+    bound to the original host and port. Strict NDJSON callers additionally
+    require a complete chunk trailer terminator. Default HTTP behaviour is
+    unchanged.
     """
     if resolved_addresses is not None and (
         not isinstance(resolved_addresses, _ResolvedAddresses)
@@ -291,6 +317,21 @@ def urlopen(
                 ResponseSocket(sock) if cancellation is not None else sock,
                 *args, **kwargs,
             )
+
+        def _read_and_discard_trailer(self):
+            if not strict_ndjson:
+                return super()._read_and_discard_trailer()
+            # http.client accepts EOF after the zero chunk as a compatibility
+            # concession. The strict NDJSON routes require the final CRLF.
+            budget = 64 * 1024
+            while budget > 0:
+                line = self.fp.readline(budget + 1)
+                if not line.endswith(b"\r\n") or len(line) > budget:
+                    raise http.client.IncompleteRead(b"")
+                budget -= len(line)
+                if line == b"\r\n":
+                    return
+            raise http.client.IncompleteRead(b"")
 
     class SendSocket:
         def __init__(self, sock):

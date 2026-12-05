@@ -705,6 +705,7 @@ class DownloadOperation(Iterator[DownloadEvent]):
                 timeout=_remaining(deadline, self._cancellation),
                 cancellation=self._cancellation,
                 follow_redirects=False,
+                strict_ndjson=True,
             ) as response:
                 if response.status != 200:
                     raise _protocol("Ollama pull requires HTTP 200")

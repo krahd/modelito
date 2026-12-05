@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-05 17:05
+Last updated: 2026-12-05 17:26
 
 ## Project purpose
 
@@ -28,8 +28,13 @@ These findings are not repaired by the documentation update. The F1 repair
 candidate now requires bounded HTTP-body completion after the semantic terminal
 in both strict readers, before publishing a result or checking pull inventory.
 Loopback regressions cover fixed-length and chunked controls, truncated bodies,
-trailing records, stalls and cancellation. Exact-head CI and review are pending;
-F1 is not closed. No native acceptance or release activation is claimed.
+trailing records, stalls and cancellation. First candidate CI exposed the
+stdlib chunked readline/peek path suppressing IncompleteRead after whitespace.
+The follow-up uses bounded chunked read1, checks terminal chunk state and
+requires the final trailer terminator for these two strict routes. Additional
+controls cover terminal records without a newline and incomplete trailers.
+Exact-head CI and independent review of the follow-up are pending; F1 is not
+closed. No native acceptance or release activation is claimed.
 
 | Surface | Implemented source capability | Remaining boundary |
 | --- | --- | --- |
@@ -610,4 +615,4 @@ Priority: repair audit F1–F3 with paired negative regressions and F4 before re
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-05 17:05
+Last updated: 2026-12-05 17:26

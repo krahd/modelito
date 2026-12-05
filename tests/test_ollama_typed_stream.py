@@ -462,20 +462,20 @@ def wire_stream():
             framing = state["framing"]
             if framing in {"fixed", "short"}:
                 self.send_header("Content-Length", str(sum(map(len, chunks)) + (100 if framing == "short" else 0)))
-            elif framing in {"chunked", "unterminated"}:
+            elif framing in {"chunked", "unterminated", "missing-trailer"}:
                 self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
             try:
                 for chunk in chunks:
-                    if framing in {"chunked", "unterminated"}:
+                    if framing in {"chunked", "unterminated", "missing-trailer"}:
                         chunk = f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n"
                     self.wfile.write(chunk)
                     self.wfile.flush()
                     state["written"].set()
                     if state["delay"]:
                         time.sleep(state["delay"])
-                if framing == "chunked":
-                    self.wfile.write(b"0\r\n\r\n")
+                if framing in {"chunked", "missing-trailer"}:
+                    self.wfile.write(b"0\r\n\r\n" if framing == "chunked" else b"0\r\n")
                     self.wfile.flush()
                 if framing is None and not self.path.endswith("/api/show"):
                     state["release"].wait(2)
@@ -603,14 +603,14 @@ def test_native_redirect_is_not_followed(wire_stream):
     assert events.response is None and events.closed
 
 
-@pytest.mark.parametrize("framing", ["fixed", "chunked", "short", "unterminated"])
-@pytest.mark.parametrize("trailing", [b" \r\n", b'{"error":"private-sentinel"}\n'])
+@pytest.mark.parametrize("framing", ["fixed", "chunked", "short", "unterminated", "missing-trailer"])
+@pytest.mark.parametrize("trailing", [b"", b" \r\n", b'{"error":"private-sentinel"}\n'])
 def test_terminal_requires_complete_http_body(wire_stream, monkeypatch, framing, trailing):
     monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
     port, state = wire_stream
-    state.update(framing=framing, chunks=[
-        wire_line(frame(answer="M", done=True, done_reason="stop")), trailing,
-    ])
+    terminal = wire_line(frame(answer="M", done=True, done_reason="stop"))
+    chunks = [terminal, trailing] if trailing else [terminal.rstrip(b"\n")]
+    state.update(framing=framing, chunks=chunks)
     events = connected_stream(port)
     assert next(events) == AnswerDelta(0, "M")
     if framing in {"fixed", "chunked"} and not trailing.strip():

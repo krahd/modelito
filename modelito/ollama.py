@@ -610,6 +610,7 @@ class OllamaProvider:
             )
             with urlopen(
                 request, timeout=remaining(), cancellation=cancellation, follow_redirects=False,
+                strict_ndjson=True,
             ) as transport:
                 while True:
                     remaining()
