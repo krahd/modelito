@@ -52,7 +52,10 @@ HTTP server. It verifies conservative stop and direct-child cleanup without
 claiming Ollama launch, model, installation or application acceptance. A follow-up
 extends the native process fixture to verify an exited child's stale receipt,
 foreign-application refusal, and a new verified child under the same application
-identity. This evidence remains distinct from actual Ollama acceptance.
+identity. The concurrent restart fixture additionally requires exactly one new
+child and a second attached result under the native sentinel, followed by foreign
+attachment without installation lookup, launch or receipt transfer. This evidence
+remains distinct from actual Ollama acceptance.
 
 ## Explicit construction
 
