@@ -49,7 +49,10 @@ process or retires a receipt. The public Windows capability gate is unchanged.
 A native process-evidence test candidate additionally exercises the shared detached
 launcher and real Windows process/listener identity against a disposable Python
 HTTP server. It verifies conservative stop and direct-child cleanup without
-claiming Ollama launch, model, installation or application acceptance.
+claiming Ollama launch, model, installation or application acceptance. A follow-up
+extends the native process fixture to verify an exited child's stale receipt,
+foreign-application refusal, and a new verified child under the same application
+identity. This evidence remains distinct from actual Ollama acceptance.
 
 ## Explicit construction
 
