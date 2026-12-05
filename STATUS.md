@@ -15,45 +15,40 @@ test fallbacks.
 The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
 tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
 [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Source candidates are
-implemented through PR #63. They have not been published or activated for
+implemented through PR #65, with additional acceptance coverage in progress. They have not been published or activated for
 ordinary BatLLM installations, which still pin Modelito 1.4.9.
 
 The [5 December adversarial audit](docs/audits/CONSOLIDATION-2026-12-05.md)
 records exact revisions, passing baselines and independently reproduced gaps.
-Its three new P2 classes remain open: native streaming/download completion can
-precede HTTP-frame validation (F1), and two BatLLM consumer paths normalise
-invalid endpoints before strict preflight (F2/F3). An inherited installer-smoke
-timeout can leave a test-owned descendant alive after staging cleanup (F4).
-These findings are not repaired by the documentation update. The F1 repair
-candidate now requires bounded HTTP-body completion after the semantic terminal
-in both strict readers, before publishing a result or checking pull inventory.
-Loopback regressions cover fixed-length and chunked controls, truncated bodies,
-trailing records, stalls and cancellation. First candidate CI exposed the
-stdlib chunked readline/peek path suppressing IncompleteRead after whitespace.
-The follow-up uses bounded chunked read1, checks terminal chunk state and
-requires the final trailer terminator for these two strict routes. Additional
-controls cover terminal records without a newline and incomplete trailers.
-Follow-up CI rejected the malformed trailer before a provisional answer on a
-newline-free record; the regression now permits earlier rejection but still
-forbids successful terminal delivery. A second source review found that the stdlib also discards invalid chunk
-separators and accepts signed chunk sizes. The strict routes now require the
-actual CRLF, unsigned hexadecimal sizes and an explicitly observed final
-trailer, with paired wire regressions. The next review also reproduced the stdlib's
-silent fallback for invalid Content-Length and unsupported Transfer-Encoding,
-and its first-value handling of contradictory lengths. The candidate rejects
-these and mixed transfer/length framing before any terminal record, with paired
-stream and pull regressions. All seven applicable CI jobs passed on
-`f1df915f…`. A follow-up local standard-library probe found malformed field
-names can hide subsequent length fields from the header parser. Strict NDJSON
-now rejects parser-reported header defects, with six paired regressions for
-malformed or hidden length declarations. Exact-head CI and follow-up review
-remain pending; F1 is not closed. No native acceptance or release activation
-is claimed.
+The scoped F1 source repair is merged in [#65](https://github.com/krahd/modelito/pull/65)
+at `5c192267943d5242124621a2a23b5498f6f79e8c` (tested head
+`21e463bc8049b67e02cbd25de37f6edb864ba421`, identical tree). All seven
+applicable PR checks and all eight subsequent main checks passed.
+Strict NDJSON stream and pull completion now require bounded HTTP framing
+completion before success, including valid lengths, chunk separators and
+trailers; malformed framing headers and trailing provider errors are rejected.
+The acceptance matrix is being extended to exercise native generate directly
+as well as chat, including close-delimited controls. No native Ollama run or
+publication occurred.
+
+BatLLM [#96](https://github.com/krahd/BatLLM/pull/96) merged the scoped F2/F3
+endpoint repairs at `883e75795b8091a0223bc6bcc25529839268add4` (20 PR and
+19 main checks passed). [#97](https://github.com/krahd/BatLLM/pull/97)
+merged POSIX owned-group installer timeout cleanup at
+`4d24ec0bfe0ef695c7ad38244fc99b605d060359` (19 PR and 18 main checks
+passed). F4 Windows descendant ownership and cleanup remain pending; staging
+is preserved when cleanup is uncertain. [#98](https://github.com/krahd/BatLLM/pull/98)
+merged preservation of explicitly selected typed inference and capture policy
+across New Game at `58e27d5688c66507dd4de4b33535212c19f72783` (20 PR
+checks passed, main checks pending). The desktop process-only candidate
+selector is not ordinary activation. BatLLM CI still needs pairing with the
+repaired upstream source. Published pins, native acceptance and release
+authorisation remain unchanged.
 
 | Surface | Implemented source capability | Remaining boundary |
 | --- | --- | --- |
-| Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | F1/F3, native application acceptance and public activation; typed recording remains unsupported |
-| Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | F1/F2, native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
+| Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | Repaired-source consumer pairing, native application acceptance and public activation; typed recording remains unsupported |
+| Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | Repaired-source consumer pairing, native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
 | Installation | Read-only discovery, explicit CLI version evidence and official user-mediated setup plans; both BatLLM interfaces delegate | Real installer/signature/native first-run acceptance; planning is not installation |
 | Windows lifecycle | Internal private NTFS/ACL/handle/receipt/lock components and disposable-child process/restart fixtures | Public lifecycle remains disabled pending its native acceptance/activation gate |
 | Resource guidance | Read-only memory/disk evidence and conservative exact-tag catalogue guidance, adopted by both BatLLM interfaces | Native resource/store/selection evidence; no compatibility or performance guarantee |
@@ -570,7 +565,7 @@ winner table.
 
 ## Next steps
 
-Priority: repair audit F1–F3 with paired negative regressions and F4 before relying on installer-timeout cleanup. Complete native/application acceptance and the separately authorised verified release, then activate exact consumer pins and remove replaced technical mechanisms. Existing installation, resource, Windows-internal and Responses candidates need their remaining acceptance evidence; further candidate additions do not satisfy unit 5b removal or unit 7 non-technical installation. Preserve BatLLM consent, prompts, retries, histories, records and game policy. Keep the workshop fork deferred until local integration and the public contract are stable. The diagnostic and maintenance tasks below remain relevant without becoming prerequisites for these repairs.
+Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the Windows owned-tree cleanup for F4, and retain the fail-closed installer boundary until verified. Complete native/application acceptance and the separately authorised verified release, then activate exact consumer pins and remove replaced technical mechanisms. Existing installation, resource, Windows-internal and Responses candidates need their remaining acceptance evidence; further candidate additions do not satisfy unit 5b removal or unit 7 non-technical installation. Preserve BatLLM consent, prompts, retries, histories, records and game policy. Keep the workshop fork deferred until local integration and the public contract are stable. The diagnostic and maintenance tasks below remain relevant without becoming prerequisites for these repairs.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's

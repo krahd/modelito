@@ -503,10 +503,12 @@ def wire_stream():
     assert not worker.is_alive()
 
 
-def connected_stream(port, *, timeout=1, settings=None):
+def connected_stream(port, *, timeout=1, settings=None, generate=False):
+    if generate:
+        settings = {"prompt": "M", **(settings or {})}
     return Client(
         "ollama", model="qwen3", host="http://127.0.0.1", port=port, timeout=timeout
-    ).stream_events(["M"], settings=settings)
+    ).stream_events([] if generate else ["M"], settings=settings)
 
 
 def test_split_utf8_ndjson_and_final_payload_use_real_transport_once(wire_stream):
@@ -611,16 +613,17 @@ def test_native_redirect_is_not_followed(wire_stream):
     assert events.response is None and events.closed
 
 
-@pytest.mark.parametrize("framing", ["fixed", "chunked", "short", "unterminated", "missing-trailer", "bad-separator", "bad-size"])
+@pytest.mark.parametrize("generate", [False, True])
+@pytest.mark.parametrize("framing", ["close", "fixed", "chunked", "short", "unterminated", "missing-trailer", "bad-separator", "bad-size"])
 @pytest.mark.parametrize("trailing", [b"", b" \r\n", b'{"error":"private-sentinel"}\n'])
-def test_terminal_requires_complete_http_body(wire_stream, monkeypatch, framing, trailing):
+def test_terminal_requires_complete_http_body(wire_stream, monkeypatch, framing, trailing, generate):
     monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
     port, state = wire_stream
-    terminal = wire_line(frame(answer="M", done=True, done_reason="stop"))
+    terminal = wire_line(frame(generate=generate, answer="M", done=True, done_reason="stop"))
     chunks = [terminal, trailing] if trailing else [terminal.rstrip(b"\n")]
     state.update(framing=framing, chunks=chunks)
-    events = connected_stream(port)
-    if framing in {"fixed", "chunked"} and not trailing.strip():
+    events = connected_stream(port, generate=generate)
+    if framing in {"close", "fixed", "chunked"} and not trailing.strip():
         assert next(events) == AnswerDelta(0, "M")
         assert next(events).response.text == "M"
     else:
@@ -633,23 +636,25 @@ def test_terminal_requires_complete_http_body(wire_stream, monkeypatch, framing,
         assert observed == [AnswerDelta(0, "M")] or (not trailing and observed == [])
         assert "private-sentinel" not in str(failure.value)
         assert events.response is None and events.closed
-    assert len(state["requests"]) == 1
+    assert [path for path, _payload in state["requests"]] == ["/api/generate" if generate else "/api/chat"]
 
 
-def test_post_terminal_stall_times_out_without_finished(wire_stream):
+@pytest.mark.parametrize("generate", [False, True])
+def test_post_terminal_stall_times_out_without_finished(wire_stream, generate):
     port, state = wire_stream
-    state["chunks"] = [wire_line(frame(answer="M", done=True, done_reason="stop"))]
-    events = connected_stream(port, timeout=0.3)
+    state["chunks"] = [wire_line(frame(generate=generate, answer="M", done=True, done_reason="stop"))]
+    events = connected_stream(port, timeout=0.3, generate=generate)
     assert next(events) == AnswerDelta(0, "M")
     with pytest.raises(ModelitoTimeoutError):
         next(events)
-    assert events.response is None and events.closed and len(state["requests"]) == 1
+    assert events.response is None and events.closed and [path for path, _payload in state["requests"]] == ["/api/generate" if generate else "/api/chat"]
 
 
-def test_cancel_while_waiting_for_terminal_http_completion(wire_stream):
+@pytest.mark.parametrize("generate", [False, True])
+def test_cancel_while_waiting_for_terminal_http_completion(wire_stream, generate):
     port, state = wire_stream
-    state["chunks"] = [wire_line(frame(answer="M", done=True, done_reason="stop"))]
-    events = connected_stream(port)
+    state["chunks"] = [wire_line(frame(generate=generate, answer="M", done=True, done_reason="stop"))]
+    events = connected_stream(port, generate=generate)
     assert next(events) == AnswerDelta(0, "M")
     received = []
     reader = threading.Thread(target=lambda: received.extend(events))
@@ -657,17 +662,18 @@ def test_cancel_while_waiting_for_terminal_http_completion(wire_stream):
     events.close()
     reader.join(0.5)
     assert not reader.is_alive() and received == []
-    assert events.response is None and events.closed and len(state["requests"]) == 1
+    assert events.response is None and events.closed and [path for path, _payload in state["requests"]] == ["/api/generate" if generate else "/api/chat"]
 
 
+@pytest.mark.parametrize("generate", [False, True])
 @pytest.mark.parametrize("kind", [
     "invalid-length", "signed-length", "duplicate-length", "mixed", "unknown-transfer",
     "malformed-length-name", "hidden-length", "hidden-duplicate-length",
 ])
-def test_terminal_rejects_invalid_framing_headers(wire_stream, monkeypatch, kind):
+def test_terminal_rejects_invalid_framing_headers(wire_stream, monkeypatch, kind, generate):
     monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
     port, state = wire_stream
-    body = wire_line(frame(answer="M", done=True, done_reason="stop"))
+    body = wire_line(frame(generate=generate, answer="M", done=True, done_reason="stop"))
     framing, headers = {
         "invalid-length": ("close", [("Content-Length", "invalid")]),
         "signed-length": ("close", [("Content-Length", f"+{len(body)}")]),
@@ -679,7 +685,7 @@ def test_terminal_rejects_invalid_framing_headers(wire_stream, monkeypatch, kind
         "hidden-duplicate-length": ("fixed", [("Broken header", "invalid"), ("Content-Length", str(len(body) + 100))]),
     }[kind]
     state.update(framing=framing, chunks=[body], extra_headers=headers)
-    events = connected_stream(port)
+    events = connected_stream(port, generate=generate)
     with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)):
         next(events)
-    assert events.response is None and events.closed and len(state["requests"]) == 1
+    assert events.response is None and events.closed and [path for path, _payload in state["requests"]] == ["/api/generate" if generate else "/api/chat"]
