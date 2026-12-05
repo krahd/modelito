@@ -132,6 +132,31 @@ class CancellationToken:
         return unregister
 
 
+def read_ndjson_tail(response: Any, remaining: Callable[[], float]) -> bytes | None:
+    """After a semantic terminal record, require bounded HTTP-body completion.
+
+    Return the first contradictory non-whitespace record for route-specific
+    error handling. Do not drain after a contradiction. A fixed-length
+    HTTPResponse.readline can return EOF without raising IncompleteRead;
+    check its remaining declared length explicitly. Chunked reads themselves
+    raise on a missing terminating chunk. Keep the original deadline.
+    """
+    budget = 64 * 1024
+    while True:
+        remaining()
+        line = response.readline(budget + 1)
+        remaining()
+        if not line:
+            if response.length not in (None, 0):
+                raise http.client.IncompleteRead(b"", response.length)
+            return None
+        budget -= len(line)
+        if budget < 0:
+            raise ValueError("NDJSON terminal padding exceeds size limit")
+        if line.strip(b" \t\r\n"):
+            return line
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None

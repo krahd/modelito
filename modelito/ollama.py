@@ -18,7 +18,7 @@ from copy import deepcopy
 from typing import Any, Callable, Iterable, Iterator, List, NoReturn, Optional
 from urllib.parse import urlsplit
 from urllib.request import Request
-from ._http_deadline import CancellationToken, HTTPCallCancelled, urlopen
+from ._http_deadline import CancellationToken, HTTPCallCancelled, read_ndjson_tail, urlopen
 from ._strict_json import loads as strict_json_loads
 from .chat_stream import ChatEventStream
 
@@ -653,6 +653,12 @@ class OllamaProvider:
                             requested_model=payload["model"], raw_payload=raw,
                         )
                         validate_typed_response(response, options)
+                        trailing = read_ndjson_tail(transport, remaining)
+                        if trailing is not None:
+                            extra = strict_json_loads(trailing.decode("utf-8"))
+                            if isinstance(extra, dict) and "error" in extra:
+                                raise ModelitoProviderError("Ollama reported a provider error")
+                            raise ModelitoBadResponseError("Ollama returned a record after done")
                         remaining()
                         break
             # A consumer receives finished only after the transport context and

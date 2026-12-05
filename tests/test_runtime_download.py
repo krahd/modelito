@@ -561,3 +561,69 @@ def test_redirects_cannot_change_endpoint(phase):
         assert failure.value.code == "http" and failure.value.status_code == 302
         assert all(request[1] != "/different" for request in peer.requests)
         assert [request[0] for request in peer.requests].count("POST") == 1
+
+
+@pytest.mark.parametrize("framing", ["fixed", "chunked", "short", "unterminated"])
+@pytest.mark.parametrize("trailing", [b" \r\n", b'{"error":"private-sentinel"}\n'])
+def test_pull_success_requires_complete_http_body(framing, trailing):
+    def pull(handler, peer):
+        body = b'{"status":"success"}\n' + trailing
+        handler.send_response(200)
+        if framing in {"fixed", "short"}:
+            handler.send_header("Content-Length", str(len(body) + (100 if framing == "short" else 0)))
+        else:
+            handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        if framing in {"chunked", "unterminated"}:
+            handler.wfile.write(f"{len(body):x}\r\n".encode() + body + b"\r\n")
+            if framing == "chunked":
+                handler.wfile.write(b"0\r\n\r\n")
+        else:
+            handler.wfile.write(body)
+        handler.wfile.flush()
+        handler.close_connection = True
+
+    with _server(pull=pull) as peer:
+        operation = _manager(peer).download("tiny")
+        if framing in {"fixed", "chunked"} and not trailing.strip():
+            assert isinstance(next(operation), DownloadCompleted)
+            assert [request[1] for request in peer.requests] == ["/api/pull", "/api/tags"]
+            operation.close()
+        else:
+            with pytest.raises(RuntimeDownloadError) as failure:
+                next(operation)
+            assert "private-sentinel" not in str(failure.value)
+            assert operation.result is None and operation.state == "failed"
+            assert [request[1] for request in peer.requests] == ["/api/pull"]
+
+
+def test_post_success_stall_times_out_without_inventory():
+    with _server(pull=lambda h, p: _stall(h, p, b'{"status":"success"}\n')) as peer:
+        operation = _manager(peer).download("tiny", timeout=0.3)
+        with pytest.raises(RuntimeDownloadError) as failure:
+            next(operation)
+        assert failure.value.code == "timeout"
+        assert operation.result is None and peer.disconnected.wait(0.5)
+        assert [request[1] for request in peer.requests] == ["/api/pull"]
+
+
+def test_cancel_while_waiting_for_pull_http_completion():
+    token = CancellationToken()
+    with _server(pull=lambda h, p: _stall(h, p, b'{"status":"success"}\n')) as peer:
+        operation = _manager(peer).download("tiny", timeout=2, cancellation=token)
+        received, failures = [], []
+
+        def consume():
+            try:
+                received.extend(operation)
+            except RuntimeCancelledError as exc:
+                failures.append(exc)
+
+        reader = threading.Thread(target=consume)
+        reader.start()
+        assert peer.blocked.wait(1)
+        token.cancel()
+        reader.join(0.5)
+        assert not reader.is_alive() and received == [] and len(failures) == 1
+        assert operation.result is None and operation.state == "cancelled"
+        assert [request[1] for request in peer.requests] == ["/api/pull"]

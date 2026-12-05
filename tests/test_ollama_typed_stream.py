@@ -51,10 +51,12 @@ def native_stream(monkeypatch):
     state = {"frames": [], "calls": [], "closed": False, "reads": 0}
 
     class Transport:
+        length = None
+
         def __init__(self):
             self.lines = iter(wire_line(item) for item in state["frames"])
 
-        def readline(self):
+        def readline(self, limit=-1):
             state["reads"] += 1
             return next(self.lines, b"")
 
@@ -431,6 +433,7 @@ def wire_stream():
         "location": None,
         "show": {},
         "stall_show": False,
+        "framing": None,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -456,15 +459,25 @@ def wire_stream():
             self.send_header("Connection", "close")
             if state["location"]:
                 self.send_header("Location", state["location"])
+            framing = state["framing"]
+            if framing in {"fixed", "short"}:
+                self.send_header("Content-Length", str(sum(map(len, chunks)) + (100 if framing == "short" else 0)))
+            elif framing in {"chunked", "unterminated"}:
+                self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
             try:
                 for chunk in chunks:
+                    if framing in {"chunked", "unterminated"}:
+                        chunk = f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n"
                     self.wfile.write(chunk)
                     self.wfile.flush()
                     state["written"].set()
                     if state["delay"]:
                         time.sleep(state["delay"])
-                if not self.path.endswith("/api/show"):
+                if framing == "chunked":
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                if framing is None and not self.path.endswith("/api/show"):
                     state["release"].wait(2)
             except (BrokenPipeError, ConnectionResetError):
                 pass
@@ -494,6 +507,7 @@ def test_split_utf8_ndjson_and_final_payload_use_real_transport_once(wire_stream
         frame(answer="動\n", done=True, done_reason="stop", eval_count=3)
     )
     state["chunks"] = [bytes([byte]) for byte in body]
+    state["framing"] = "fixed"
     events = list(connected_stream(port))
     assert events[-1].response.text == "á不動\n"
     assert events[-1].response.tokens_out == 3 and len(state["requests"]) == 1
@@ -587,3 +601,47 @@ def test_native_redirect_is_not_followed(wire_stream):
         next(events)
     assert [path for path, _payload in state["requests"]] == ["/api/chat"]
     assert events.response is None and events.closed
+
+
+@pytest.mark.parametrize("framing", ["fixed", "chunked", "short", "unterminated"])
+@pytest.mark.parametrize("trailing", [b" \r\n", b'{"error":"private-sentinel"}\n'])
+def test_terminal_requires_complete_http_body(wire_stream, monkeypatch, framing, trailing):
+    monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
+    port, state = wire_stream
+    state.update(framing=framing, chunks=[
+        wire_line(frame(answer="M", done=True, done_reason="stop")), trailing,
+    ])
+    events = connected_stream(port)
+    assert next(events) == AnswerDelta(0, "M")
+    if framing in {"fixed", "chunked"} and not trailing.strip():
+        assert next(events).response.text == "M"
+    else:
+        with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)) as failure:
+            next(events)
+        assert "private-sentinel" not in str(failure.value)
+        assert events.response is None and events.closed
+    assert len(state["requests"]) == 1
+
+
+def test_post_terminal_stall_times_out_without_finished(wire_stream):
+    port, state = wire_stream
+    state["chunks"] = [wire_line(frame(answer="M", done=True, done_reason="stop"))]
+    events = connected_stream(port, timeout=0.3)
+    assert next(events) == AnswerDelta(0, "M")
+    with pytest.raises(ModelitoTimeoutError):
+        next(events)
+    assert events.response is None and events.closed and len(state["requests"]) == 1
+
+
+def test_cancel_while_waiting_for_terminal_http_completion(wire_stream):
+    port, state = wire_stream
+    state["chunks"] = [wire_line(frame(answer="M", done=True, done_reason="stop"))]
+    events = connected_stream(port)
+    assert next(events) == AnswerDelta(0, "M")
+    received = []
+    reader = threading.Thread(target=lambda: received.extend(events))
+    reader.start()
+    events.close()
+    reader.join(0.5)
+    assert not reader.is_alive() and received == []
+    assert events.response is None and events.closed and len(state["requests"]) == 1

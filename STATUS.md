@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-05 15:43
+Last updated: 2026-12-05 17:05
 
 ## Project purpose
 
@@ -24,7 +24,12 @@ Its three new P2 classes remain open: native streaming/download completion can
 precede HTTP-frame validation (F1), and two BatLLM consumer paths normalise
 invalid endpoints before strict preflight (F2/F3). An inherited installer-smoke
 timeout can leave a test-owned descendant alive after staging cleanup (F4).
-These findings are not repaired by the documentation update.
+These findings are not repaired by the documentation update. The F1 repair
+candidate now requires bounded HTTP-body completion after the semantic terminal
+in both strict readers, before publishing a result or checking pull inventory.
+Loopback regressions cover fixed-length and chunked controls, truncated bodies,
+trailing records, stalls and cancellation. Exact-head CI and review are pending;
+F1 is not closed. No native acceptance or release activation is claimed.
 
 | Surface | Implemented source capability | Remaining boundary |
 | --- | --- | --- |
@@ -605,4 +610,4 @@ Priority: repair audit F1–F3 with paired negative regressions and F4 before re
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-05 15:43
+Last updated: 2026-12-05 17:05
