@@ -1197,3 +1197,21 @@ def test_attachment_checks_the_actual_responding_peer(synthetic, tmp_path, monke
         assert receipt_path(runtime).read_bytes() == before
         assert len(synthetic.launches) == 1 and synthetic.lookups == 1
         assert synthetic.children[0].signals == []
+
+        # A successful protocol observation without a unique peer is not
+        # evidence that the recorded process answered, even though a listener
+        # matches one checked address.
+        original_inspect = RuntimeManager._inspect
+
+        def inspect_without_peer(runtime, *args, **kwargs):
+            kwargs.pop("on_connection", None)
+            return original_inspect(runtime, *args, **kwargs)
+
+        monkeypatch.setattr(RuntimeManager, "_inspect", inspect_without_peer)
+        unknown = start(runtime)
+        assert unknown.disposition == "attached", unknown
+        assert unknown.ownership.receipt_status == "matched"
+        assert unknown.ownership.listener_matches is None
+        assert receipt_path(runtime).read_bytes() == before
+        assert len(synthetic.launches) == 1 and synthetic.lookups == 1
+        assert synthetic.children[0].signals == []
