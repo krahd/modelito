@@ -119,7 +119,9 @@ does not cause an attempt on another port.
 | `cancelled` | Cancellation was observed. The same explicit cleanup report remains available. |
 
 Each result carries provider, canonical endpoint, application identity,
-operation ID, optional protocol inspection and ownership evidence. A successful
+operation ID, optional protocol inspection and ownership evidence. Attachment compares recorded listener evidence against the actual responding
+address, not merely another checked loopback address. If the responding peer
+is unavailable, the listener match remains unknown. A successful
 start is an observation of runtime availability, not model readiness,
 authentication, a service reservation or shutdown permission.
 
