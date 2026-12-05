@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-05 17:26
+Last updated: 2026-12-05 17:34
 
 ## Project purpose
 
@@ -35,7 +35,10 @@ requires the final trailer terminator for these two strict routes. Additional
 controls cover terminal records without a newline and incomplete trailers.
 Follow-up CI rejected the malformed trailer before a provisional answer on a
 newline-free record; the regression now permits earlier rejection but still
-forbids successful terminal delivery. Exact-head CI and independent review
+forbids successful terminal delivery. A second source review found that the stdlib also discards invalid chunk
+separators and accepts signed chunk sizes. The strict routes now require the
+actual CRLF, unsigned hexadecimal sizes and an explicitly observed final
+trailer, with paired wire regressions. Exact-head CI and independent review
 remain pending; F1 is not closed. No native acceptance or release activation is
 claimed.
 
@@ -618,4 +621,4 @@ Priority: repair audit F1–F3 with paired negative regressions and F4 before re
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-05 17:26
+Last updated: 2026-12-05 17:34

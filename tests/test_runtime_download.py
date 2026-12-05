@@ -563,7 +563,7 @@ def test_redirects_cannot_change_endpoint(phase):
         assert [request[0] for request in peer.requests].count("POST") == 1
 
 
-@pytest.mark.parametrize("framing", ["fixed", "chunked", "short", "unterminated", "missing-trailer"])
+@pytest.mark.parametrize("framing", ["fixed", "chunked", "short", "unterminated", "missing-trailer", "bad-separator", "bad-size"])
 @pytest.mark.parametrize("trailing", [b"", b" \r\n", b'{"error":"private-sentinel"}\n'])
 def test_pull_success_requires_complete_http_body(framing, trailing):
     def pull(handler, peer):
@@ -575,10 +575,15 @@ def test_pull_success_requires_complete_http_body(framing, trailing):
         else:
             handler.send_header("Transfer-Encoding", "chunked")
         handler.end_headers()
-        if framing in {"chunked", "unterminated", "missing-trailer"}:
-            handler.wfile.write(f"{len(body):x}\r\n".encode() + body + b"\r\n")
-            if framing in {"chunked", "missing-trailer"}:
-                handler.wfile.write(b"0\r\n\r\n" if framing == "chunked" else b"0\r\n")
+        if framing in {"chunked", "unterminated", "missing-trailer", "bad-separator", "bad-size"}:
+            separator = b"XX" if framing == "bad-separator" else b"\r\n"
+            handler.wfile.write(f"{len(body):x}\r\n".encode() + body + separator)
+            if framing in {"chunked", "missing-trailer", "bad-separator", "bad-size"}:
+                endings = {
+                    "chunked": b"0\r\n\r\n", "missing-trailer": b"0\r\n",
+                    "bad-separator": b"0\r\n\r\n", "bad-size": b"+0\r\n\r\n",
+                }
+                handler.wfile.write(endings[framing])
         else:
             handler.wfile.write(body)
         handler.wfile.flush()

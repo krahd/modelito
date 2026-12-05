@@ -150,10 +150,10 @@ def read_ndjson_tail(response: Any, remaining: Callable[[], float]) -> bytes | N
             piece = response.read1(min(8192, budget + 1))
             remaining()
             if not piece:
-                # A previous readline (e.g. terminal without a newline) may
-                # already have suppressed a framing error and closed the
-                # response. A valid zero chunk resets chunk_left to None.
-                if response.chunk_left is not None:
+                # readline/peek can suppress IncompleteRead and close the
+                # connection. Only an observed zero chunk and complete
+                # trailer can attest chunked completion.
+                if not getattr(response, "_strict_chunk_complete", False):
                     raise http.client.IncompleteRead(b"")
                 return bytes(pending) if pending.strip(b" \t\r\n") else None
             budget -= len(piece)
@@ -318,6 +318,30 @@ def urlopen(
                 *args, **kwargs,
             )
 
+        _strict_chunk_complete = False
+
+        def _get_chunk_left(self):
+            if strict_ndjson and self.chunk_left == 0:
+                # The stdlib discards any two bytes here. A strict route
+                # requires the actual delimiter before the next chunk.
+                if self._safe_read(2) != b"\r\n":
+                    raise http.client.IncompleteRead(b"")
+                self.chunk_left = None
+            return super()._get_chunk_left()
+
+        def _read_next_chunk_size(self):
+            if not strict_ndjson:
+                return super()._read_next_chunk_size()
+            budget = 64 * 1024
+            line = self.fp.readline(budget + 1)
+            size = line[:-2].partition(b";")[0]
+            if (
+                len(line) > budget or not line.endswith(b"\r\n")
+                or not size or any(char not in b"0123456789abcdefABCDEF" for char in size)
+            ):
+                raise http.client.IncompleteRead(b"")
+            return int(size, 16)
+
         def _read_and_discard_trailer(self):
             if not strict_ndjson:
                 return super()._read_and_discard_trailer()
@@ -330,6 +354,7 @@ def urlopen(
                     raise http.client.IncompleteRead(b"")
                 budget -= len(line)
                 if line == b"\r\n":
+                    self._strict_chunk_complete = True
                     return
             raise http.client.IncompleteRead(b"")
 
