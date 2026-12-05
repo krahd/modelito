@@ -635,7 +635,10 @@ def test_cancel_while_waiting_for_pull_http_completion():
         assert [request[1] for request in peer.requests] == ["/api/pull"]
 
 
-@pytest.mark.parametrize("kind", ["invalid-length", "signed-length", "duplicate-length", "mixed", "unknown-transfer"])
+@pytest.mark.parametrize("kind", [
+    "invalid-length", "signed-length", "duplicate-length", "mixed", "unknown-transfer",
+    "malformed-length-name", "hidden-length", "hidden-duplicate-length",
+])
 def test_pull_rejects_invalid_framing_headers(kind):
     def pull(handler, peer):
         body = b'{"status":"success"}\n'
@@ -646,6 +649,10 @@ def test_pull_rejects_invalid_framing_headers(kind):
             "duplicate-length": [("Content-Length", str(len(body))), ("Content-Length", str(len(body) + 100))],
             "mixed": [("Transfer-Encoding", "chunked"), ("Content-Length", str(len(body) + 100))],
             "unknown-transfer": [("Transfer-Encoding", "unknown")],
+            "malformed-length-name": [("Content-Length ", str(len(body) + 100))],
+            "hidden-length": [("Broken header", "invalid"), ("Content-Length", str(len(body) + 100))],
+            "hidden-duplicate-length": [("Content-Length", str(len(body))), ("Broken header", "invalid"),
+                                        ("Content-Length", str(len(body) + 100))],
         }[kind]
         for name, value in headers:
             handler.send_header(name, value)

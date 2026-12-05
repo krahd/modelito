@@ -660,7 +660,10 @@ def test_cancel_while_waiting_for_terminal_http_completion(wire_stream):
     assert events.response is None and events.closed and len(state["requests"]) == 1
 
 
-@pytest.mark.parametrize("kind", ["invalid-length", "signed-length", "duplicate-length", "mixed", "unknown-transfer"])
+@pytest.mark.parametrize("kind", [
+    "invalid-length", "signed-length", "duplicate-length", "mixed", "unknown-transfer",
+    "malformed-length-name", "hidden-length", "hidden-duplicate-length",
+])
 def test_terminal_rejects_invalid_framing_headers(wire_stream, monkeypatch, kind):
     monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
     port, state = wire_stream
@@ -671,6 +674,9 @@ def test_terminal_rejects_invalid_framing_headers(wire_stream, monkeypatch, kind
         "duplicate-length": ("fixed", [("Content-Length", str(len(body) + 100))]),
         "mixed": ("chunked", [("Content-Length", str(len(body) + 100))]),
         "unknown-transfer": ("close", [("Transfer-Encoding", "unknown")]),
+        "malformed-length-name": ("close", [("Content-Length ", str(len(body) + 100))]),
+        "hidden-length": ("close", [("Broken header", "invalid"), ("Content-Length", str(len(body) + 100))]),
+        "hidden-duplicate-length": ("fixed", [("Broken header", "invalid"), ("Content-Length", str(len(body) + 100))]),
     }[kind]
     state.update(framing=framing, chunks=[body], extra_headers=headers)
     events = connected_stream(port)

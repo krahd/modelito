@@ -327,6 +327,11 @@ def urlopen(
             # The stdlib silently treats invalid Content-Length and
             # unsupported Transfer-Encoding as close-delimited bodies.
             # Reject ambiguous framing before consuming any terminal record.
+            # A malformed field name can make the email header parser stop
+            # recognising later framing fields. Do not mistake that for an
+            # intentionally close-delimited response.
+            if self.headers.defects:
+                raise http.client.IncompleteRead(b"")
             lengths = self.headers.get_all("Content-Length", [])
             encodings = self.headers.get_all("Transfer-Encoding", [])
             if encodings:
