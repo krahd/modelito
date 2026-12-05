@@ -105,7 +105,7 @@ def test_typed_desktop_normalises_endpoint_rejected_by_upstream(wire_server, raw
     behaviour["body"] = _completed("M")
     direct = modelito.Client(provider=modelito.OllamaProvider(host=raw_url, port=port, model="test"))
     with pytest.raises(ValueError, match="endpoint"):
-        direct.chat([{"role": "user", "content": "act"}], options=modelito.ChatOptions())
+        direct.chat([modelito.Message(role="user", content="act")], options=modelito.ChatOptions())
     assert requests == []
     _desktop_config(port)
     config.set_temporary("llm", "url", raw_url)
