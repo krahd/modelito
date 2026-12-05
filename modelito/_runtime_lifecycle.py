@@ -750,15 +750,15 @@ def _start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout, d
 
     def perform(directory, resolved, bind_target):
         nonlocal result, child, process, receipt
-        peers: list[tuple[Any, ...]] = []
+        attachment_peers: list[tuple[Any, ...]] = []
         inspection = manager._inspect(
-            None, deadline, token, resolved_addresses=resolved, on_connection=peers.append
+            None, deadline, token, resolved_addresses=resolved, on_connection=attachment_peers.append
         )
         ownership = _observe(
             manager, directory, resolved, deadline, token,
-            actual_peer=peers[0] if len(peers) == 1 else None,
+            actual_peer=attachment_peers[0] if len(attachment_peers) == 1 else None,
         )
-        if inspection.verified_runtime is True and len(peers) != 1:
+        if inspection.verified_runtime is True and len(attachment_peers) != 1:
             # A successful protocol result without one observed peer cannot
             # establish that the recorded process served this request.
             ownership = replace(ownership, listener_matches=None)
