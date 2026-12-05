@@ -321,7 +321,7 @@ def test_start_uses_installation_discovery_without_implicit_version_probe(synthe
     executable.write_text("synthetic; must not execute", encoding="utf-8")
     executable.chmod(0o700)
     monkeypatch.setattr(RuntimeManager, "inspect_installation", inspect_installation)
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [executable])
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates", lambda: [executable])
     monkeypatch.setattr(RuntimeManager, "verify_installation", lambda *a, **kw: pytest.fail("Implicit version probe"))
     with server() as peer:
         synthetic.bind(peer)
@@ -339,7 +339,7 @@ def test_start_rejects_non_executable_discovery_candidate(synthetic, tmp_path, m
     executable.write_text("not executable", encoding="utf-8")
     executable.chmod(0o600)
     monkeypatch.setattr(RuntimeManager, "inspect_installation", inspect_installation)
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [executable])
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates", lambda: [executable])
     with server() as peer:
         result = manager(peer, tmp_path).start(timeout=1)
         assert result.failure.code == "not_installed"

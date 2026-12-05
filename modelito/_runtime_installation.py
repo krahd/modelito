@@ -65,7 +65,7 @@ def inspect_installation(manager: RuntimeManager) -> RuntimeInstallation:
     expected_name = "ollama.exe" if platform.startswith("win") else "ollama"
     uncertain = False
     try:
-        candidates = ollama_service.ollama_binary_candidates()
+        candidates = ollama_service._strict_ollama_binary_candidates()
         cwd = Path.cwd().resolve()
     except (OSError, RuntimeError):
         candidates = []
