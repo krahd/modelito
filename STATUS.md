@@ -33,8 +33,11 @@ stdlib chunked readline/peek path suppressing IncompleteRead after whitespace.
 The follow-up uses bounded chunked read1, checks terminal chunk state and
 requires the final trailer terminator for these two strict routes. Additional
 controls cover terminal records without a newline and incomplete trailers.
-Exact-head CI and independent review of the follow-up are pending; F1 is not
-closed. No native acceptance or release activation is claimed.
+Follow-up CI rejected the malformed trailer before a provisional answer on a
+newline-free record; the regression now permits earlier rejection but still
+forbids successful terminal delivery. Exact-head CI and independent review
+remain pending; F1 is not closed. No native acceptance or release activation is
+claimed.
 
 | Surface | Implemented source capability | Remaining boundary |
 | --- | --- | --- |

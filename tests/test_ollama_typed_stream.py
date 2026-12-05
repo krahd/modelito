@@ -612,12 +612,17 @@ def test_terminal_requires_complete_http_body(wire_stream, monkeypatch, framing,
     chunks = [terminal, trailing] if trailing else [terminal.rstrip(b"\n")]
     state.update(framing=framing, chunks=chunks)
     events = connected_stream(port)
-    assert next(events) == AnswerDelta(0, "M")
     if framing in {"fixed", "chunked"} and not trailing.strip():
+        assert next(events) == AnswerDelta(0, "M")
         assert next(events).response.text == "M"
     else:
+        observed = []
         with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)) as failure:
-            next(events)
+            observed.extend(events)
+        # A record without a newline can encounter the framing failure
+        # before parsing. Provisional answer delivery is not required on
+        # invalid transport, but a finished event must never escape.
+        assert observed == [AnswerDelta(0, "M")] or (not trailing and observed == [])
         assert "private-sentinel" not in str(failure.value)
         assert events.response is None and events.closed
     assert len(state["requests"]) == 1
