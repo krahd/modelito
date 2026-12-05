@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 23:28
+Last updated: 2026-12-05 00:09
 
 ## Project purpose
 
@@ -12,7 +12,7 @@ test fallbacks.
 
 ## Current state
 
-- Attachment peer-evidence repair candidate checks receipt listener identity against the actual HTTP responding peer, rather than any checked address, and retains unknown listener evidence if the peer is unavailable. Regression fixture covers a distinct checked address without launch, ownership transfer or signalling. Exact-head CI pending; no public Windows gate or release change.
+- Attachment peer-evidence repair #60 is merged at `2e84058a53d86a38ca5a86495b46cb9f29374716`; the tree exactly matches reviewed head `f7e23329c62c235d25c8ec9c661884a62cbb26c1`. All six applicable PR checks passed (Python 3.12 1458/67, Windows 996/79, both Disk Organiser 27/27, lint/typing). Post-merge CI pending. Follow-up applies the same unique-peer requirement to combined inspection and stop assessment, skipping the listener query entirely when successful protocol evidence has no unique peer. Standalone ownership inspection remains unchanged. Exact-head follow-up CI pending; no Windows activation or release change.
 
 - Native Windows process restart verification candidate extends the real disposable-child fixture to exercise observed process exit, foreign-application refusal and guarded same-application restart. PR #58 merged at `fe443bc5f4e68edbd3f7b6652597fc4e05519d8b` from `c95e85510f21d5933a2f947c7a732ce840908b8b`; all three changed blobs match. Six applicable PR checks passed (Python 3.12 1457/67, Windows 995/79, including the real-child restart, lint/typing and Disk Organiser compatibility). Main CI pending. This is not Ollama or GUI acceptance. A follow-up native fixture exercises simultaneous same-app stale restart and foreign attachment with no new lookup, launch or receipt transfer. PR #59 merged at `3819ebb9917f72be64e0fa6a983402b2fa026334` from `2248da8b74450176d1fdb8218807f8b8e02bd906`; all three changed blobs match. All six applicable PR checks passed (Python 3.12 1457/67, Windows 995/79, Disk Organiser compatibility and lint/typing); main CI pending. PR #58 main CI succeeded.
 
@@ -657,4 +657,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 23:28
+Last updated: 2026-12-05 00:09
