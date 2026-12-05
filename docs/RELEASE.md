@@ -20,6 +20,10 @@ python -m twine check dist/*
 python -c "import modelito; print(modelito.__version__)"
 ```
 
+## Isolated wheel verification
+
+The `Isolated built package verification` CI job builds an sdist and then a wheel from it, checks distribution metadata, records artifact hashes, installs only that wheel into a fresh virtual environment and runs `pip check` plus `python -I scripts/check_built_package.py` using the wheel environment's interpreter (Python 3.11+). The checker rejects checkout imports, mismatched version/metadata and missing, extra or changed Python package sources, and checks the candidate exports without live inference. The tag workflow uses the same isolated checker before upload. This is packaging evidence, not native Ollama, GUI, live provider or release approval.
+
 ## Trusted publishing
 
 - PyPI publishing uses GitHub Actions trusted publishing, not a PyPI API token.
