@@ -30,11 +30,14 @@ with a held NTFS root, native participating lock, bounded receipt read and
 exclusive publication. It uses the existing total budget for lock contention,
 never retries other native failures, and retires only an acknowledged exact
 publication from the current failed invocation after verified child cleanup.
-Unknown publication is preserved; stale existing receipts block a fresh launch
-until guarded replacement has been reviewed. Native filesystem tests use
-synthetic process identities and a loopback response, not a real Ollama child.
-Public Windows start/inspect/stop remain gated; native process/GUI acceptance,
-OS-call timing and stale-receipt replacement remain open.
+Unknown publication is preserved. Under the held start lock, a dead receipt
+for the same application may be retired only after a second process-absence
+check, exact bytes/object identity comparison, and explicit namespace absence.
+Foreign, live, reused or uncertain receipts block launch. If retirement succeeds
+but a later launch fails, the dead receipt is not recreated. Native filesystem
+tests use synthetic process identities and a loopback response, not a real
+Ollama child. Public Windows start/inspect/stop remain gated; native Ollama/GUI
+acceptance and OS-call timing remain open.
 
 A separate internal Windows observation candidate opens the existing root with
 read-only directory access, never initialises state or acquires a lock, and

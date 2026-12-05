@@ -773,7 +773,7 @@ def test_windows_candidate_start_public_gate_and_private_composition(synthetic, 
 
 
 @windows_candidate
-def test_windows_candidate_preserves_stale_receipt_without_new_launch(synthetic, tmp_path, monkeypatch):
+def test_windows_candidate_preserves_foreign_stale_receipt_without_new_launch(synthetic, tmp_path, monkeypatch):
     with server() as peer:
         runtime = manager(peer, tmp_path)
         _candidate_refusal(monkeypatch, peer)
@@ -783,12 +783,80 @@ def test_windows_candidate_preserves_stale_receipt_without_new_launch(synthetic,
         before = receipt_path(runtime).read_bytes()
         synthetic.children[0].returncode = 0
         peer.stop()
-        result = _candidate_start(runtime)
+        result = _candidate_start(manager(peer, tmp_path, app="other"))
         assert result.failure.code == "existing_process"
         assert result.ownership.receipt_status == "stale"
         assert result.cleanup == "not_needed"
         assert receipt_path(runtime).read_bytes() == before
         assert len(synthetic.launches) == 1 and synthetic.children[0].signals == []
+
+
+def _seed_windows_stale_receipt(runtime):
+    executable = str(Path("/synthetic/ollama").resolve())
+    receipt = lifecycle.RuntimeReceipt(
+        runtime.provider, runtime.endpoint, runtime.application_id,
+        "a" * 32, 9999, 123456.5, executable, (executable, "serve"),
+    )
+    with lifecycle._windows_start_directory(runtime, create=True) as directory:
+        with lifecycle._windows_lock(runtime, directory, time.monotonic() + 3, CancellationToken()):
+            lifecycle._write_receipt(runtime, directory, receipt)
+    return receipt_path(runtime).read_bytes()
+
+
+@windows_candidate
+@pytest.mark.parametrize("case", ["dead", "changed", "deferred", "reused", "cancelled"])
+def test_windows_candidate_guarded_stale_retirement(synthetic, tmp_path, monkeypatch, case):
+    with server() as peer:
+        runtime = manager(peer, tmp_path)
+        _candidate_refusal(monkeypatch, peer)
+        synthetic.bind(peer)
+        before = _seed_windows_stale_receipt(runtime)
+        token = CancellationToken()
+        original = lifecycle.retire_windows_private_receipt
+        attempts = []
+
+        def retire(*args, **kwargs):
+            attempts.append(kwargs)
+            assert kwargs["expected_body"] == before
+            if case == "changed":
+                receipt_path(runtime).write_bytes(before + b" ")
+            if case == "deferred":
+                return
+            original(*args, **kwargs)
+            if case == "cancelled":
+                token.cancel()
+
+        monkeypatch.setattr(lifecycle, "retire_windows_private_receipt", retire)
+        if case == "reused":
+            lookup = RuntimeManager.inspect_installation
+
+            def reused(manager):
+                synthetic.processes[9999] = FakeChild(9999, peer, "unrelated")
+                return lookup(manager)
+
+            monkeypatch.setattr(RuntimeManager, "inspect_installation", reused)
+        result = _candidate_start(runtime, cancellation=token)
+        if case == "dead":
+            assert result.disposition == "started", result
+            assert len(synthetic.launches) == 1 and len(attempts) == 1
+            assert receipt_path(runtime).read_bytes() != before
+            assert json.loads(receipt_path(runtime).read_bytes())["operation_id"] == result.operation_id
+        else:
+            assert result.failure.code == {
+                "changed": "private_state", "deferred": "private_state",
+                "reused": "existing_process", "cancelled": "cancelled",
+            }[case]
+            assert result.cleanup == "not_needed" and synthetic.launches == []
+            if case == "cancelled":
+                assert not receipt_path(runtime).exists()
+            elif case == "changed":
+                assert receipt_path(runtime).read_bytes() == before + b" "
+            else:
+                assert receipt_path(runtime).read_bytes() == before
+            if case == "reused":
+                assert attempts == [] and synthetic.processes[9999].signals == []
+            else:
+                assert len(attempts) == 1
 
 
 @windows_candidate

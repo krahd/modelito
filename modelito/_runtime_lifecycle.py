@@ -277,6 +277,7 @@ class _WindowsLifecycleState:
     # Publication evidence belongs only to this invocation under its lock.
     handle: int
     publication: tuple[str, bytes, WindowsPrivateHandleEvidence] | None = None
+    observation: tuple[bytes, WindowsPrivateHandleEvidence] | None = None
 
 
 @contextmanager
@@ -406,13 +407,16 @@ def _read_receipt(manager, directory):
     if directory is None:
         return None
     if isinstance(directory, _WindowsLifecycleState):
+        directory.observation = None
         try:
-            body, _ = read_windows_private_receipt(directory.handle, _key(manager) + ".json")
+            body, evidence = read_windows_private_receipt(directory.handle, _key(manager) + ".json")
         except WindowsPrivateObjectAbsent:
             return None
         except WindowsPrivateStateError:
             _raise("private_state")
-        return _receipt(loads(body), manager)
+        receipt = _receipt(loads(body), manager)
+        directory.observation = (body, evidence)
+        return receipt
     descriptor = _open_private(_key(manager) + ".json", directory)
     with os.fdopen(descriptor, "rb") as source:
         body = source.read(_MAX_RECEIPT_BYTES + 1)
@@ -653,6 +657,38 @@ def _retire_receipt(manager, directory, operation_id):
         pass
 
 
+def _windows_retire_stale(manager, directory, ownership, module, deadline, token):
+    """Under the start lock, retire only exact dead same-app provenance."""
+    receipt = ownership.receipt
+    observed = directory.observation
+    if (
+        ownership.receipt_status != "stale" or ownership.process_running is not False
+        or ownership.failure is not None or receipt is None
+        or receipt.application_id != manager.application_id or observed is None
+    ):
+        _raise("existing_process")
+    _remaining(deadline, token)
+    # Refuse a reused/live PID or an inspection failure; never signal it.
+    try:
+        if module.Process(receipt.pid).is_running():
+            _raise("existing_process")
+    except module.NoSuchProcess:
+        pass
+    _remaining(deadline, token)
+    name = _key(manager) + ".json"
+    retire_windows_private_receipt(
+        directory.handle, name, expected_body=observed[0], expected_evidence=observed[1],
+    )
+    directory.observation = None
+    _remaining(deadline, token)
+    # Disposition/handle close alone is not proof of absence.
+    try:
+        read_windows_private_receipt(directory.handle, name)
+    except WindowsPrivateObjectAbsent:
+        return
+    _raise("private_state")
+
+
 def _cleanup(child, process, receipt, timeout):
     if child is None:
         return "not_needed"
@@ -724,10 +760,13 @@ def _start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout, d
             raise _LifecycleFailure(inspection.failure or _problem("operation_failed"))
         if ownership.receipt_status in {"invalid", "unknown"} or ownership.process_running is True:
             _raise("existing_process")
-        # The exclusive Windows publisher cannot replace an existing receipt.
-        # Until guarded stale-receipt replacement is available, preserve it
-        # and refuse a new launch rather than delete it or risk a live child.
-        if isinstance(directory, _WindowsLifecycleState) and ownership.receipt_status != "absent":
+        # Windows permits only a verified dead same-application receipt to
+        # proceed towards guarded retirement. Foreign or uncertain state stays.
+        windows_stale = isinstance(directory, _WindowsLifecycleState) and ownership.receipt_status != "absent"
+        if windows_stale and (
+            ownership.receipt is None or ownership.receipt.application_id != manager.application_id
+            or ownership.process_running is not False or ownership.failure is not None
+        ):
             _raise("existing_process")
         module = _psutil()
         from .ollama_service import _spawn_ollama_serve
@@ -740,6 +779,9 @@ def _start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout, d
         if installation.status != "candidate_found" or not installation.executable:
             _raise("installation_unknown")
         command = installation.executable
+        if windows_stale:
+            _windows_retire_stale(manager, directory, ownership, module, deadline, token)
+        _remaining(deadline, token)
         try:
             child = _spawn_ollama_serve(command, bind_target)
         except Exception:

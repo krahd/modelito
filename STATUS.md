@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-04 18:30
+Last updated: 2026-12-04 20:25
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-- Native Windows process-evidence test candidate uses the existing detached launcher with a disposable Python HTTP fixture, the real psutil process and listener inspection, native private receipts, conservative stop and verified direct-child failure cleanup. Windows CI installs the existing optional Ollama extra so this boundary can be exercised. This is not actual Ollama or GUI acceptance; production Windows activation remains disabled. Exact-head CI pending.
+- Internal Windows guarded stale-receipt retirement candidate permits an explicit start to retire only dead same-application provenance under the existing lock, after a second process-absence observation, exact native identity/content comparison and verified namespace absence. Foreign/live/reused/uncertain state is preserved. Five native filesystem cases use synthetic process identities; exact-head CI pending. Public Windows activation remains gated.
+
+- Native Windows process-evidence test uses the existing detached launcher with a disposable Python HTTP fixture, real psutil process/listener inspection, native private receipts, conservative stop and verified direct-child failure cleanup. PR #56 merged at `191cbf4051804e97f0b918d42c06ee0bb3694e1b` from `278623b45aadceb9996031661cb225b2be835577`; compare reports no changed files. All six applicable PR checks passed (Python 3.12 1457/62, Windows 990/79 including real-child case, both Disk Organiser 27/27 and lint/typing). Main verification pending. This is not actual Ollama or GUI acceptance; production Windows activation remains disabled.
 
 - Internal Windows read-only lifecycle observation candidate opens the verified native root without final-directory write access, never creates state or acquires locks, and composes existing ownership, direct protocol and conservative stop assessments. Native missing-name evidence is distinct from unsafe or unknown state. Tests cover absent/unsafe roots, matched/foreign/stale receipts, unchanged state and cancellation with synthetic child identities. PR #55 merged at `b02a0b44bb0478fa20e7d55e426fb95e605a78f9` from reviewed head `5623416e1c2e7ac761d85b4ad61189e06b56ceae`; all five changed blobs match. All six applicable PR checks passed (Python 3.10–3.12 each 1457/61, Windows 989/79 including six new native cases, both Disk Organiser 27/27, lint and typing). Main verification pending; public Windows gate and native process/GUI acceptance remain unchanged.
 
@@ -651,4 +653,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-04 18:30
+Last updated: 2026-12-04 20:25
