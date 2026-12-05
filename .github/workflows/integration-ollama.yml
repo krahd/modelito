@@ -46,3 +46,24 @@ jobs:
           OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
         run: |
           pytest tests/integration/test_integration_ollama_stream.py -q
+
+      - name: Accept the strict typed candidate against the existing local model
+        env:
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
+          OLLAMA_ACCEPTANCE_ENDPOINT: ${{ vars.OLLAMA_ACCEPTANCE_ENDPOINT }}
+          OLLAMA_ACCEPTANCE_DIGEST: ${{ vars.OLLAMA_ACCEPTANCE_DIGEST }}
+        run: |
+          test -n "$OLLAMA_MODEL" || { echo "Set OLLAMA_MODEL to an installed local model."; exit 1; }
+          acceptance_args=(--endpoint "${OLLAMA_ACCEPTANCE_ENDPOINT:-http://127.0.0.1:11434}" --model "$OLLAMA_MODEL" --allow-inference --output-json "$RUNNER_TEMP/native-ollama-acceptance.json")
+          if [ -n "$OLLAMA_ACCEPTANCE_DIGEST" ]; then
+            acceptance_args+=(--expected-digest "$OLLAMA_ACCEPTANCE_DIGEST")
+          fi
+          python scripts/check_native_ollama.py "${acceptance_args[@]}"
+
+      - name: Preserve native acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-ollama-acceptance
+          path: ${{ runner.temp }}/native-ollama-acceptance.json
+          if-no-files-found: warn
