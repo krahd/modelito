@@ -1,5 +1,6 @@
 """Synthetic child identities and real loopback HTTP; no Ollama/native claims."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import FrozenInstanceError, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1109,18 +1110,48 @@ def test_windows_candidate_real_child_identity_and_conservative_stop(tmp_path, m
         assert denied.failure.code == "existing_process", denied
         assert len(children) == 1 and receipt_path(runtime).read_bytes() == before
 
-        restarted = lifecycle._start(
-            runtime, timeout=15, cancellation=None, cleanup_timeout=3,
-            directory_context=lifecycle._windows_start_directory,
-        )
-        assert restarted.disposition == "started", restarted
+        # Two simultaneous explicit starts must coordinate through the held
+        # native root and sentinel. Both see the same application identity;
+        # exactly one may retire the stale receipt and launch a new child.
+        barrier = threading.Barrier(2)
+
+        def restart():
+            barrier.wait(timeout=5)
+            return lifecycle._start(
+                runtime, timeout=20, cancellation=None, cleanup_timeout=3,
+                directory_context=lifecycle._windows_start_directory,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first, second = executor.submit(restart), executor.submit(restart)
+            results = [first.result(timeout=30), second.result(timeout=30)]
+        assert sorted(item.disposition for item in results) == ["attached", "started"], results
+        restarted = next(item for item in results if item.disposition == "started")
+        attached = next(item for item in results if item.disposition == "attached")
         assert len(children) == 2
         replacement = restarted.ownership.receipt
         assert replacement.operation_id != receipt.operation_id
         assert replacement.pid == children[1].pid
         assert lifecycle._same(psutil.Process(replacement.pid), replacement)
         assert receipt_path(runtime).read_bytes() != before
+        assert attached.ownership.receipt == replacement
+        assert attached.ownership.receipt_status == "matched"
         assert _candidate_observe("inspect_ownership", runtime).receipt == replacement
+        new_body = receipt_path(runtime).read_bytes()
+
+        def forbidden_lookup(_manager):
+            pytest.fail("attachment must not inspect local installation")
+
+        monkeypatch.setattr(RuntimeManager, "inspect_installation", forbidden_lookup)
+        foreign_attached = lifecycle._start(
+            foreign, timeout=5, cancellation=None, cleanup_timeout=3,
+            directory_context=lifecycle._windows_start_directory,
+        )
+        assert foreign_attached.disposition == "attached", foreign_attached
+        assert foreign_attached.ownership.receipt == replacement
+        assert foreign_attached.ownership.receipt_status == "foreign"
+        assert len(children) == 2 and receipt_path(runtime).read_bytes() == new_body
+        assert _candidate_observe("stop", foreign).disposition == "external_left_running"
         assert _candidate_observe("stop", runtime).disposition == "ownership_unknown"
         assert children[1].poll() is None
     finally:
