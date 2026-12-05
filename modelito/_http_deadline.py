@@ -132,6 +132,54 @@ class CancellationToken:
         return unregister
 
 
+def read_ndjson_tail(response: Any, remaining: Callable[[], float]) -> bytes | None:
+    """After a semantic terminal record, require bounded HTTP-body completion.
+
+    Return the first contradictory non-whitespace record for route-specific
+    error handling. Do not drain after a contradiction. A fixed-length
+    HTTPResponse.readline can return EOF without raising IncompleteRead;
+    check its remaining declared length explicitly. For chunked responses,
+    avoid readline's peek path, which can suppress IncompleteRead. Keep the
+    original deadline.
+    """
+    budget = 64 * 1024
+    if getattr(response, "chunked", False):
+        pending = bytearray()
+        while True:
+            remaining()
+            piece = response.read1(min(8192, budget + 1))
+            remaining()
+            if not piece:
+                # readline/peek can suppress IncompleteRead and close the
+                # connection. Only an observed zero chunk and complete
+                # trailer can attest chunked completion.
+                if not getattr(response, "_strict_chunk_complete", False):
+                    raise http.client.IncompleteRead(b"")
+                return bytes(pending) if pending.strip(b" \t\r\n") else None
+            budget -= len(piece)
+            if budget < 0:
+                raise ValueError("NDJSON terminal padding exceeds size limit")
+            pending.extend(piece)
+            while (end := pending.find(b"\n")) >= 0:
+                line = bytes(pending[:end + 1])
+                del pending[:end + 1]
+                if line.strip(b" \t\r\n"):
+                    return line
+    while True:
+        remaining()
+        line = response.readline(budget + 1)
+        remaining()
+        if not line:
+            if response.length not in (None, 0):
+                raise http.client.IncompleteRead(b"", response.length)
+            return None
+        budget -= len(line)
+        if budget < 0:
+            raise ValueError("NDJSON terminal padding exceeds size limit")
+        if line.strip(b" \t\r\n"):
+            return line
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -141,13 +189,16 @@ class _NoRedirect(HTTPRedirectHandler):
 def urlopen(
     url, timeout=60.0, *, cancellation=None, follow_redirects=True,
     use_proxies=True, resolved_addresses=None, on_connection=None,
+    strict_ndjson=False,
 ):
     """Open one request with a total deadline and optional cancellation.
 
     Existing callers retain urllib's redirect behaviour. Strict callers can
     refuse redirects to preserve the explicitly selected endpoint. Local
     lifecycle operations disable proxies and supply checked, frozen addresses
-    bound to the original host and port. Default HTTP behaviour is unchanged.
+    bound to the original host and port. Strict NDJSON callers additionally
+    require a complete chunk trailer terminator. Default HTTP behaviour is
+    unchanged.
     """
     if resolved_addresses is not None and (
         not isinstance(resolved_addresses, _ResolvedAddresses)
@@ -266,6 +317,77 @@ def urlopen(
                 ResponseSocket(sock) if cancellation is not None else sock,
                 *args, **kwargs,
             )
+
+        _strict_chunk_complete = False
+
+        def begin(self):
+            super().begin()
+            if not strict_ndjson:
+                return
+            # The stdlib silently treats invalid Content-Length and
+            # unsupported Transfer-Encoding as close-delimited bodies.
+            # Reject ambiguous framing before consuming any terminal record.
+            # A malformed field name can make the email header parser stop
+            # recognising later framing fields. Do not mistake that for an
+            # intentionally close-delimited response.
+            if self.headers.defects:
+                raise http.client.IncompleteRead(b"")
+            lengths = self.headers.get_all("Content-Length", [])
+            encodings = self.headers.get_all("Transfer-Encoding", [])
+            if encodings:
+                if (
+                    lengths or len(encodings) != 1
+                    or encodings[0].strip(" \t").lower() != "chunked"
+                    or not self.chunked
+                ):
+                    raise http.client.IncompleteRead(b"")
+            elif lengths:
+                value = lengths[0].strip(" \t")
+                # RFC 9110 permits rejection of duplicate or combined lengths,
+                # even when identical; avoid the stdlib's first-value choice.
+                if (
+                    len(lengths) != 1 or not value.isascii() or not value.isdecimal()
+                    or self.length is None
+                ):
+                    raise http.client.IncompleteRead(b"")
+
+        def _get_chunk_left(self):
+            if strict_ndjson and self.chunk_left == 0:
+                # The stdlib discards any two bytes here. A strict route
+                # requires the actual delimiter before the next chunk.
+                if self._safe_read(2) != b"\r\n":
+                    raise http.client.IncompleteRead(b"")
+                self.chunk_left = None
+            return super()._get_chunk_left()
+
+        def _read_next_chunk_size(self):
+            if not strict_ndjson:
+                return super()._read_next_chunk_size()
+            budget = 64 * 1024
+            line = self.fp.readline(budget + 1)
+            size = line[:-2].partition(b";")[0]
+            if (
+                len(line) > budget or not line.endswith(b"\r\n")
+                or not size or any(char not in b"0123456789abcdefABCDEF" for char in size)
+            ):
+                raise http.client.IncompleteRead(b"")
+            return int(size, 16)
+
+        def _read_and_discard_trailer(self):
+            if not strict_ndjson:
+                return super()._read_and_discard_trailer()
+            # http.client accepts EOF after the zero chunk as a compatibility
+            # concession. The strict NDJSON routes require the final CRLF.
+            budget = 64 * 1024
+            while budget > 0:
+                line = self.fp.readline(budget + 1)
+                if not line.endswith(b"\r\n") or len(line) > budget:
+                    raise http.client.IncompleteRead(b"")
+                budget -= len(line)
+                if line == b"\r\n":
+                    self._strict_chunk_complete = True
+                    return
+            raise http.client.IncompleteRead(b"")
 
     class SendSocket:
         def __init__(self, sock):

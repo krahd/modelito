@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-05 15:43
+Last updated: 2026-12-05 19:32
 
 ## Project purpose
 
@@ -24,7 +24,31 @@ Its three new P2 classes remain open: native streaming/download completion can
 precede HTTP-frame validation (F1), and two BatLLM consumer paths normalise
 invalid endpoints before strict preflight (F2/F3). An inherited installer-smoke
 timeout can leave a test-owned descendant alive after staging cleanup (F4).
-These findings are not repaired by the documentation update.
+These findings are not repaired by the documentation update. The F1 repair
+candidate now requires bounded HTTP-body completion after the semantic terminal
+in both strict readers, before publishing a result or checking pull inventory.
+Loopback regressions cover fixed-length and chunked controls, truncated bodies,
+trailing records, stalls and cancellation. First candidate CI exposed the
+stdlib chunked readline/peek path suppressing IncompleteRead after whitespace.
+The follow-up uses bounded chunked read1, checks terminal chunk state and
+requires the final trailer terminator for these two strict routes. Additional
+controls cover terminal records without a newline and incomplete trailers.
+Follow-up CI rejected the malformed trailer before a provisional answer on a
+newline-free record; the regression now permits earlier rejection but still
+forbids successful terminal delivery. A second source review found that the stdlib also discards invalid chunk
+separators and accepts signed chunk sizes. The strict routes now require the
+actual CRLF, unsigned hexadecimal sizes and an explicitly observed final
+trailer, with paired wire regressions. The next review also reproduced the stdlib's
+silent fallback for invalid Content-Length and unsupported Transfer-Encoding,
+and its first-value handling of contradictory lengths. The candidate rejects
+these and mixed transfer/length framing before any terminal record, with paired
+stream and pull regressions. All seven applicable CI jobs passed on
+`f1df915f…`. A follow-up local standard-library probe found malformed field
+names can hide subsequent length fields from the header parser. Strict NDJSON
+now rejects parser-reported header defects, with six paired regressions for
+malformed or hidden length declarations. Exact-head CI and follow-up review
+remain pending; F1 is not closed. No native acceptance or release activation
+is claimed.
 
 | Surface | Implemented source capability | Remaining boundary |
 | --- | --- | --- |
@@ -605,4 +629,4 @@ Priority: repair audit F1–F3 with paired negative regressions and F4 before re
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-05 15:43
+Last updated: 2026-12-05 19:32

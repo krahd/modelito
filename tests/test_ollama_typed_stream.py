@@ -51,10 +51,12 @@ def native_stream(monkeypatch):
     state = {"frames": [], "calls": [], "closed": False, "reads": 0}
 
     class Transport:
+        length = None
+
         def __init__(self):
             self.lines = iter(wire_line(item) for item in state["frames"])
 
-        def readline(self):
+        def readline(self, limit=-1):
             state["reads"] += 1
             return next(self.lines, b"")
 
@@ -431,6 +433,8 @@ def wire_stream():
         "location": None,
         "show": {},
         "stall_show": False,
+        "framing": None,
+        "extra_headers": [],
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -456,15 +460,32 @@ def wire_stream():
             self.send_header("Connection", "close")
             if state["location"]:
                 self.send_header("Location", state["location"])
+            framing = state["framing"]
+            if framing in {"fixed", "short"}:
+                self.send_header("Content-Length", str(sum(map(len, chunks)) + (100 if framing == "short" else 0)))
+            elif framing in {"chunked", "unterminated", "missing-trailer", "bad-separator", "bad-size"}:
+                self.send_header("Transfer-Encoding", "chunked")
+            for name, value in state["extra_headers"]:
+                self.send_header(name, value)
             self.end_headers()
             try:
                 for chunk in chunks:
+                    if framing in {"chunked", "unterminated", "missing-trailer", "bad-separator", "bad-size"}:
+                        separator = b"XX" if framing == "bad-separator" else b"\r\n"
+                        chunk = f"{len(chunk):x}\r\n".encode() + chunk + separator
                     self.wfile.write(chunk)
                     self.wfile.flush()
                     state["written"].set()
                     if state["delay"]:
                         time.sleep(state["delay"])
-                if not self.path.endswith("/api/show"):
+                if framing in {"chunked", "missing-trailer", "bad-separator", "bad-size"}:
+                    endings = {
+                        "chunked": b"0\r\n\r\n", "missing-trailer": b"0\r\n",
+                        "bad-separator": b"0\r\n\r\n", "bad-size": b"+0\r\n\r\n",
+                    }
+                    self.wfile.write(endings[framing])
+                    self.wfile.flush()
+                if framing is None and not self.path.endswith("/api/show"):
                     state["release"].wait(2)
             except (BrokenPipeError, ConnectionResetError):
                 pass
@@ -494,6 +515,7 @@ def test_split_utf8_ndjson_and_final_payload_use_real_transport_once(wire_stream
         frame(answer="動\n", done=True, done_reason="stop", eval_count=3)
     )
     state["chunks"] = [bytes([byte]) for byte in body]
+    state["framing"] = "fixed"
     events = list(connected_stream(port))
     assert events[-1].response.text == "á不動\n"
     assert events[-1].response.tokens_out == 3 and len(state["requests"]) == 1
@@ -587,3 +609,77 @@ def test_native_redirect_is_not_followed(wire_stream):
         next(events)
     assert [path for path, _payload in state["requests"]] == ["/api/chat"]
     assert events.response is None and events.closed
+
+
+@pytest.mark.parametrize("framing", ["fixed", "chunked", "short", "unterminated", "missing-trailer", "bad-separator", "bad-size"])
+@pytest.mark.parametrize("trailing", [b"", b" \r\n", b'{"error":"private-sentinel"}\n'])
+def test_terminal_requires_complete_http_body(wire_stream, monkeypatch, framing, trailing):
+    monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
+    port, state = wire_stream
+    terminal = wire_line(frame(answer="M", done=True, done_reason="stop"))
+    chunks = [terminal, trailing] if trailing else [terminal.rstrip(b"\n")]
+    state.update(framing=framing, chunks=chunks)
+    events = connected_stream(port)
+    if framing in {"fixed", "chunked"} and not trailing.strip():
+        assert next(events) == AnswerDelta(0, "M")
+        assert next(events).response.text == "M"
+    else:
+        observed = []
+        with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)) as failure:
+            observed.extend(events)
+        # A record without a newline can encounter the framing failure
+        # before parsing. Provisional answer delivery is not required on
+        # invalid transport, but a finished event must never escape.
+        assert observed == [AnswerDelta(0, "M")] or (not trailing and observed == [])
+        assert "private-sentinel" not in str(failure.value)
+        assert events.response is None and events.closed
+    assert len(state["requests"]) == 1
+
+
+def test_post_terminal_stall_times_out_without_finished(wire_stream):
+    port, state = wire_stream
+    state["chunks"] = [wire_line(frame(answer="M", done=True, done_reason="stop"))]
+    events = connected_stream(port, timeout=0.3)
+    assert next(events) == AnswerDelta(0, "M")
+    with pytest.raises(ModelitoTimeoutError):
+        next(events)
+    assert events.response is None and events.closed and len(state["requests"]) == 1
+
+
+def test_cancel_while_waiting_for_terminal_http_completion(wire_stream):
+    port, state = wire_stream
+    state["chunks"] = [wire_line(frame(answer="M", done=True, done_reason="stop"))]
+    events = connected_stream(port)
+    assert next(events) == AnswerDelta(0, "M")
+    received = []
+    reader = threading.Thread(target=lambda: received.extend(events))
+    reader.start()
+    events.close()
+    reader.join(0.5)
+    assert not reader.is_alive() and received == []
+    assert events.response is None and events.closed and len(state["requests"]) == 1
+
+
+@pytest.mark.parametrize("kind", [
+    "invalid-length", "signed-length", "duplicate-length", "mixed", "unknown-transfer",
+    "malformed-length-name", "hidden-length", "hidden-duplicate-length",
+])
+def test_terminal_rejects_invalid_framing_headers(wire_stream, monkeypatch, kind):
+    monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
+    port, state = wire_stream
+    body = wire_line(frame(answer="M", done=True, done_reason="stop"))
+    framing, headers = {
+        "invalid-length": ("close", [("Content-Length", "invalid")]),
+        "signed-length": ("close", [("Content-Length", f"+{len(body)}")]),
+        "duplicate-length": ("fixed", [("Content-Length", str(len(body) + 100))]),
+        "mixed": ("chunked", [("Content-Length", str(len(body) + 100))]),
+        "unknown-transfer": ("close", [("Transfer-Encoding", "unknown")]),
+        "malformed-length-name": ("close", [("Content-Length ", str(len(body) + 100))]),
+        "hidden-length": ("close", [("Broken header", "invalid"), ("Content-Length", str(len(body) + 100))]),
+        "hidden-duplicate-length": ("fixed", [("Broken header", "invalid"), ("Content-Length", str(len(body) + 100))]),
+    }[kind]
+    state.update(framing=framing, chunks=[body], extra_headers=headers)
+    events = connected_stream(port)
+    with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)):
+        next(events)
+    assert events.response is None and events.closed and len(state["requests"]) == 1

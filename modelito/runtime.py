@@ -26,6 +26,7 @@ from ._http_deadline import (
     HTTPCallCancelled,
     HTTPConnectRefused,
     _ResolvedAddresses,
+    read_ndjson_tail,
     urlopen,
 )
 from .exceptions import LLMProviderError
@@ -704,6 +705,7 @@ class DownloadOperation(Iterator[DownloadEvent]):
                 timeout=_remaining(deadline, self._cancellation),
                 cancellation=self._cancellation,
                 follow_redirects=False,
+                strict_ndjson=True,
             ) as response:
                 if response.status != 200:
                     raise _protocol("Ollama pull requires HTTP 200")
@@ -729,6 +731,15 @@ class DownloadOperation(Iterator[DownloadEvent]):
                     ):
                         raise _protocol("Ollama completed bytes exceed the layer total")
                     if status == "success":
+                        try:
+                            trailing = read_ndjson_tail(
+                                response, lambda: _remaining(deadline, self._cancellation)
+                            )
+                        except ValueError:
+                            raise _protocol("Ollama pull terminal padding exceeds size limit") from None
+                        if trailing is not None:
+                            _decode_object(trailing)  # Preserve provider-error classification.
+                            raise _protocol("Ollama returned a record after pull success")
                         break
                     progress = DownloadProgress(
                         self.identity, status, digest, completed, total
