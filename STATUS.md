@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-05 17:34
+Last updated: 2026-12-05 18:09
 
 ## Project purpose
 
@@ -38,8 +38,12 @@ newline-free record; the regression now permits earlier rejection but still
 forbids successful terminal delivery. A second source review found that the stdlib also discards invalid chunk
 separators and accepts signed chunk sizes. The strict routes now require the
 actual CRLF, unsigned hexadecimal sizes and an explicitly observed final
-trailer, with paired wire regressions. Exact-head CI and independent review
-remain pending; F1 is not closed. No native acceptance or release activation is
+trailer, with paired wire regressions. The next review also reproduced the stdlib's
+silent fallback for invalid Content-Length and unsupported Transfer-Encoding,
+and its first-value handling of contradictory lengths. The candidate rejects
+these and mixed transfer/length framing before any terminal record, with paired
+stream and pull regressions. Exact-head CI and independent review remain
+pending; F1 is not closed. No native acceptance or release activation is
 claimed.
 
 | Surface | Implemented source capability | Remaining boundary |
@@ -621,4 +625,4 @@ Priority: repair audit F1–F3 with paired negative regressions and F4 before re
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-05 17:34
+Last updated: 2026-12-05 18:09

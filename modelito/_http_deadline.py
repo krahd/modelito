@@ -320,6 +320,32 @@ def urlopen(
 
         _strict_chunk_complete = False
 
+        def begin(self):
+            super().begin()
+            if not strict_ndjson:
+                return
+            # The stdlib silently treats invalid Content-Length and
+            # unsupported Transfer-Encoding as close-delimited bodies.
+            # Reject ambiguous framing before consuming any terminal record.
+            lengths = self.headers.get_all("Content-Length", [])
+            encodings = self.headers.get_all("Transfer-Encoding", [])
+            if encodings:
+                if (
+                    lengths or len(encodings) != 1
+                    or encodings[0].strip(" \t").lower() != "chunked"
+                    or not self.chunked
+                ):
+                    raise http.client.IncompleteRead(b"")
+            elif lengths:
+                value = lengths[0].strip(" \t")
+                # RFC 9110 permits rejection of duplicate or combined lengths,
+                # even when identical; avoid the stdlib's first-value choice.
+                if (
+                    len(lengths) != 1 or not value.isascii() or not value.isdecimal()
+                    or self.length is None
+                ):
+                    raise http.client.IncompleteRead(b"")
+
         def _get_chunk_left(self):
             if strict_ndjson and self.chunk_left == 0:
                 # The stdlib discards any two bytes here. A strict route

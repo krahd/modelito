@@ -434,6 +434,7 @@ def wire_stream():
         "show": {},
         "stall_show": False,
         "framing": None,
+        "extra_headers": [],
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -464,6 +465,8 @@ def wire_stream():
                 self.send_header("Content-Length", str(sum(map(len, chunks)) + (100 if framing == "short" else 0)))
             elif framing in {"chunked", "unterminated", "missing-trailer", "bad-separator", "bad-size"}:
                 self.send_header("Transfer-Encoding", "chunked")
+            for name, value in state["extra_headers"]:
+                self.send_header(name, value)
             self.end_headers()
             try:
                 for chunk in chunks:
@@ -654,4 +657,23 @@ def test_cancel_while_waiting_for_terminal_http_completion(wire_stream):
     events.close()
     reader.join(0.5)
     assert not reader.is_alive() and received == []
+    assert events.response is None and events.closed and len(state["requests"]) == 1
+
+
+@pytest.mark.parametrize("kind", ["invalid-length", "signed-length", "duplicate-length", "mixed", "unknown-transfer"])
+def test_terminal_rejects_invalid_framing_headers(wire_stream, monkeypatch, kind):
+    monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
+    port, state = wire_stream
+    body = wire_line(frame(answer="M", done=True, done_reason="stop"))
+    framing, headers = {
+        "invalid-length": ("close", [("Content-Length", "invalid")]),
+        "signed-length": ("close", [("Content-Length", f"+{len(body)}")]),
+        "duplicate-length": ("fixed", [("Content-Length", str(len(body) + 100))]),
+        "mixed": ("chunked", [("Content-Length", str(len(body) + 100))]),
+        "unknown-transfer": ("close", [("Transfer-Encoding", "unknown")]),
+    }[kind]
+    state.update(framing=framing, chunks=[body], extra_headers=headers)
+    events = connected_stream(port)
+    with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)):
+        next(events)
     assert events.response is None and events.closed and len(state["requests"]) == 1

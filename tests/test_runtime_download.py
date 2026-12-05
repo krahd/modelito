@@ -633,3 +633,32 @@ def test_cancel_while_waiting_for_pull_http_completion():
         assert not reader.is_alive() and received == [] and len(failures) == 1
         assert operation.result is None and operation.state == "cancelled"
         assert [request[1] for request in peer.requests] == ["/api/pull"]
+
+
+@pytest.mark.parametrize("kind", ["invalid-length", "signed-length", "duplicate-length", "mixed", "unknown-transfer"])
+def test_pull_rejects_invalid_framing_headers(kind):
+    def pull(handler, peer):
+        body = b'{"status":"success"}\n'
+        handler.send_response(200)
+        headers = {
+            "invalid-length": [("Content-Length", "invalid")],
+            "signed-length": [("Content-Length", f"+{len(body)}")],
+            "duplicate-length": [("Content-Length", str(len(body))), ("Content-Length", str(len(body) + 100))],
+            "mixed": [("Transfer-Encoding", "chunked"), ("Content-Length", str(len(body) + 100))],
+            "unknown-transfer": [("Transfer-Encoding", "unknown")],
+        }[kind]
+        for name, value in headers:
+            handler.send_header(name, value)
+        handler.end_headers()
+        if kind == "mixed":
+            body = f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n"
+        handler.wfile.write(body)
+        handler.wfile.flush()
+        handler.close_connection = True
+
+    with _server(pull=pull) as peer:
+        operation = _manager(peer).download("tiny")
+        with pytest.raises(RuntimeDownloadError):
+            next(operation)
+        assert operation.result is None and operation.state == "failed"
+        assert [request[1] for request in peer.requests] == ["/api/pull"]
