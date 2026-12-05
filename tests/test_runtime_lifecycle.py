@@ -1092,6 +1092,37 @@ def test_windows_candidate_real_child_identity_and_conservative_stop(tmp_path, m
         assert lifecycle._cleanup(child, process, receipt, 3) == "stopped"
         assert child.poll() is not None
         assert receipt_path(runtime).read_bytes() == before
+
+        # A real exited process must produce stale provenance, not authority
+        # to terminate another process or erase a foreign application's record.
+        stale = _candidate_observe("inspect_ownership", runtime)
+        assert stale.receipt_status == "stale" and stale.process_running is False
+        assert _candidate_observe("stop", runtime).disposition == "already_stopped"
+        foreign = RuntimeManager(
+            endpoint=runtime.endpoint, application_id="other-native-process-fixture",
+            state_dir=runtime.state_dir,
+        )
+        denied = lifecycle._start(
+            foreign, timeout=5, cancellation=None, cleanup_timeout=3,
+            directory_context=lifecycle._windows_start_directory,
+        )
+        assert denied.failure.code == "existing_process", denied
+        assert len(children) == 1 and receipt_path(runtime).read_bytes() == before
+
+        restarted = lifecycle._start(
+            runtime, timeout=15, cancellation=None, cleanup_timeout=3,
+            directory_context=lifecycle._windows_start_directory,
+        )
+        assert restarted.disposition == "started", restarted
+        assert len(children) == 2
+        replacement = restarted.ownership.receipt
+        assert replacement.operation_id != receipt.operation_id
+        assert replacement.pid == children[1].pid
+        assert lifecycle._same(psutil.Process(replacement.pid), replacement)
+        assert receipt_path(runtime).read_bytes() != before
+        assert _candidate_observe("inspect_ownership", runtime).receipt == replacement
+        assert _candidate_observe("stop", runtime).disposition == "ownership_unknown"
+        assert children[1].poll() is None
     finally:
         for child in children:
             if child.poll() is None:
