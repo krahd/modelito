@@ -1,8 +1,9 @@
 # Responses output contract candidate
 
-This internal parser is a bounded unit-8 implementation slice. It does not
-enable an OpenAI provider route, change the existing Chat Completions adapter,
-send a request, execute tools, request reasoning, or publish anything.
+This internal parser is a bounded unit-8 implementation slice used by the
+[explicit Responses Client candidate](RESPONSES-CLIENT-CANDIDATE.md). The parser
+itself does not change the existing Chat Completions adapter, send a request,
+execute tools, request reasoning, or publish anything.
 
 It maps native terminal response objects to the existing typed Response:
 exact output text, ordered block identities, separate summary or unclassified
@@ -25,11 +26,10 @@ References checked 4 December 2026:
 - https://developers.openai.com/api/reference/resources/responses/methods/create
 - https://developers.openai.com/api/docs/guides/reasoning
 
-Next: an explicitly selected, text-only hosted adapter with strict request
-validation, official SDK or verified transport, single attempt, a total deadline,
-explicit credentials and storage policy, and no paid live call without approval.
-Only then advertise typed capability. Native local and Windows ACL gates remain
-independent and open.
+The Responses Client candidate now exposes this parser through the bounded
+transport below. Hosted live/account acceptance and public release activation
+remain pending; native local and public Windows lifecycle acceptance are
+independent gates.
 
 ## Internal request transport candidate
 
@@ -54,9 +54,12 @@ cancelled generation. Errors exclude provider error bodies and credentials.
 The private loopback fixtures replace the module's fixed URL; production has
 no configurable origin or proxy support in this candidate.
 
-No provider capability is registered yet. No paid request, actual account
-permission check or real hosted acceptance has been performed. Public Client
-dispatch and BatLLM cloud consent remain subsequent separate work.
+The source candidate registers `typed_chat` for the explicitly selected
+`openai-responses` provider; legacy `openai` still selects Chat Completions.
+Legacy text calls, typed streaming, tools and continuation remain unsupported
+on the Responses route. The fixtures do not establish paid live/account
+acceptance. BatLLM has a separate opt-in headless hosted research candidate;
+desktop cloud selection and public release activation remain pending.
 
 Requested controls and provider-reported values are retained separately in
 non-raw response metadata; missing or null values do not establish effective
