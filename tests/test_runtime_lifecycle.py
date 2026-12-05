@@ -1159,3 +1159,59 @@ def test_windows_candidate_real_child_identity_and_conservative_stop(tmp_path, m
             if child.poll() is None:
                 child.kill()
             child.wait(timeout=5)
+
+
+@pytest.mark.skipif(os.name not in {"posix", "nt"}, reason="private lifecycle state")
+def test_attachment_checks_the_actual_responding_peer(synthetic, tmp_path, monkeypatch):
+    with server() as peer:
+        peer.endpoint = f"http://localhost:{peer.port}"
+        runtime = manager(peer, tmp_path)
+        addresses = (
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", peer.port)),
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.2", peer.port)),
+        )
+        monkeypatch.setattr(
+            lifecycle, "_resolve_addresses",
+            lambda host, port, *_args: transport._ResolvedAddresses(host, port, addresses),
+        )
+        _candidate_refusal(monkeypatch, peer)
+        synthetic.bind(peer)
+        start = _candidate_start if os.name == "nt" else lambda runtime: runtime.start(timeout=3)
+        first = start(runtime)
+        assert first.disposition == "started", first
+        before = receipt_path(runtime).read_bytes()
+        # The recorded process is still alive but now reports a listener on
+        # only the other checked address. The protocol peer has not changed.
+        monkeypatch.setattr(
+            synthetic.children[0], "net_connections",
+            lambda **_kwargs: [
+                SimpleNamespace(laddr=("127.0.0.2", peer.port), status="LISTEN")
+            ],
+        )
+        attached = start(runtime)
+        assert attached.disposition == "attached", attached
+        assert attached.inspection.verified_runtime is True
+        assert attached.ownership.receipt_status == "matched"
+        assert attached.ownership.listener_matches is False
+        assert attached.ownership.shutdown_authority == "unknown"
+        assert receipt_path(runtime).read_bytes() == before
+        assert len(synthetic.launches) == 1 and synthetic.lookups == 1
+        assert synthetic.children[0].signals == []
+
+        # A successful protocol observation without a unique peer is not
+        # evidence that the recorded process answered, even though a listener
+        # matches one checked address.
+        original_inspect = RuntimeManager._inspect
+
+        def inspect_without_peer(runtime, *args, **kwargs):
+            kwargs.pop("on_connection", None)
+            return original_inspect(runtime, *args, **kwargs)
+
+        monkeypatch.setattr(RuntimeManager, "_inspect", inspect_without_peer)
+        unknown = start(runtime)
+        assert unknown.disposition == "attached", unknown
+        assert unknown.ownership.receipt_status == "matched"
+        assert unknown.ownership.listener_matches is None
+        assert receipt_path(runtime).read_bytes() == before
+        assert len(synthetic.launches) == 1 and synthetic.lookups == 1
+        assert synthetic.children[0].signals == []
