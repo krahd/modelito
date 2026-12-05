@@ -66,6 +66,29 @@ jobs:
       - name: Run package tests (unit + smoke)
         run: pytest -q --ignore=tests/integration tests
 
+  built-package:
+    name: Isolated built package verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build sdist and wheel from sdist
+        run: |
+          python -m pip install build twine
+          python -m build --outdir "$RUNNER_TEMP/modelito-dist"
+          python -m twine check "$RUNNER_TEMP/modelito-dist"/*
+          sha256sum "$RUNNER_TEMP/modelito-dist"/*
+      - name: Install and inspect exact wheel without checkout imports
+        run: |
+          python -m venv "$RUNNER_TEMP/modelito-wheel"
+          "$RUNNER_TEMP/modelito-wheel/bin/python" -m pip install --no-deps "$RUNNER_TEMP/modelito-dist"/*.whl
+          "$RUNNER_TEMP/modelito-wheel/bin/python" -m pip check
+          "$RUNNER_TEMP/modelito-wheel/bin/python" -I scripts/check_built_package.py
+
   disk-organiser-consumer:
     name: Actual Disk Organiser compatibility
     runs-on: ubuntu-latest

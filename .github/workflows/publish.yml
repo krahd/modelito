@@ -54,21 +54,17 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install --upgrade build twine
-          python -m build --sdist --wheel
+          python -m build
 
       - name: Validate package metadata
         run: python -m twine check dist/*
 
-      - name: Release gate - install built wheel and import
+      - name: Release gate - verify exact installed wheel
         run: |
-          python -m venv .venv-release-check
-          . .venv-release-check/bin/activate
-          python -m pip install --upgrade pip
-          python -m pip install --no-deps dist/*.whl
-          python - <<'PY'
-          import modelito
-          print(modelito.__version__)
-          PY
+          python -m venv "$RUNNER_TEMP/modelito-release-check"
+          "$RUNNER_TEMP/modelito-release-check/bin/python" -m pip install --no-deps dist/*.whl
+          "$RUNNER_TEMP/modelito-release-check/bin/python" -m pip check
+          "$RUNNER_TEMP/modelito-release-check/bin/python" -I scripts/check_built_package.py
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
