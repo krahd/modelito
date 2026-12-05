@@ -1355,12 +1355,23 @@ def change_ollama_config(
 
 def ollama_binary_candidates() -> List[Path]:
     """Return common CLI locations to probe when PATH lookup is not enough."""
-    candidates: List[Path] = []
-
     discovered = shutil.which("ollama")
-    if discovered:
-        candidates.append(Path(discovered))
+    return _with_common_ollama_candidates([Path(discovered)] if discovered else [])
 
+
+def _strict_ollama_binary_candidates() -> List[Path]:
+    """Enumerate absolute PATH entries without an implicit current-directory lookup."""
+    name = "ollama.exe" if os.name == "nt" else "ollama"
+    candidates = [
+        directory / name
+        for entry in os.get_exec_path()
+        if (directory := Path(entry)).is_absolute()
+    ]
+    return _with_common_ollama_candidates(candidates)
+
+
+def _with_common_ollama_candidates(candidates: List[Path]) -> List[Path]:
+    """Append existing platform-specific locations and preserve discovery order."""
     if os.name == "nt":
         local_appdata = os.environ.get("LOCALAPPDATA")
         if local_appdata:

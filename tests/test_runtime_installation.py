@@ -22,7 +22,7 @@ def candidate(tmp_path, monkeypatch):
     cli = tmp_path / name
     cli.write_bytes(b"synthetic executable, never run")
     cli.chmod(0o700)
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [cli])
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates", lambda: [cli])
     return str(cli.resolve())
 
 
@@ -32,7 +32,7 @@ def candidate(tmp_path, monkeypatch):
 @pytest.mark.parametrize("action", ["install", "update"])
 def test_official_plan_is_pure(manager, monkeypatch, platform, guide, privilege, action):
     monkeypatch.setattr(installation, "_platform", lambda: platform)
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: pytest.fail("discovery"))
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates", lambda: pytest.fail("discovery"))
     monkeypatch.setattr(installation.subprocess, "run", lambda *a, **k: pytest.fail("execution"))
     plan = manager.plan_installation(action=action)
     assert plan.status == "awaiting_user"
@@ -48,7 +48,7 @@ def test_official_plan_is_pure(manager, monkeypatch, platform, guide, privilege,
 ])
 def test_remote_or_non_direct_target_does_not_inspect_or_execute(monkeypatch, endpoint):
     manager = RuntimeManager(endpoint=endpoint, application_id="test")
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: pytest.fail("discovery"))
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates", lambda: pytest.fail("discovery"))
     monkeypatch.setattr(installation.subprocess, "run", lambda *a, **k: pytest.fail("execution"))
     assert manager.inspect_installation().status == "unsupported"
     assert manager.plan_installation().status == "unsupported"
@@ -75,7 +75,7 @@ def test_candidate_filter(manager, tmp_path, monkeypatch):
     gui = tmp_path / "OllamaGUI.exe"
     gui.write_bytes(b"x")
     gui.chmod(0o700)
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates",
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates",
                         lambda: [Path(name), directory, gui, tmp_path / "missing" / name])
     assert manager.inspect_installation().status == "not_found"
 
@@ -157,7 +157,7 @@ def test_macos_gui_launcher_is_never_a_cli_candidate(manager, tmp_path, monkeypa
     gui.parent.mkdir(parents=True)
     gui.write_bytes(b"synthetic")
     gui.chmod(0o700)
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [gui])
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates", lambda: [gui])
     assert manager.inspect_installation().status == "not_found"
 
 
@@ -167,7 +167,7 @@ def test_macos_bundle_cli_is_discovered(manager, tmp_path, monkeypatch):
     cli.parent.mkdir(parents=True)
     cli.write_bytes(b"synthetic")
     cli.chmod(0o700)
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [cli])
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates", lambda: [cli])
     assert manager.inspect_installation().executable == str(cli.resolve())
 
 
@@ -180,7 +180,7 @@ def test_macos_symlink_to_gui_is_rejected(manager, tmp_path, monkeypatch):
     gui.chmod(0o700)
     alias = tmp_path / "ollama"
     alias.symlink_to(gui)
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [alias])
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates", lambda: [alias])
     assert manager.inspect_installation().status == "not_found"
 
 
@@ -198,6 +198,46 @@ def test_explicit_cli_probe_runs_real_synthetic_process(manager, tmp_path, monke
     )
     cli.chmod(0o700)
     monkeypatch.setenv("OPENAI_API_KEY", "private")
-    monkeypatch.setattr(ollama_service, "ollama_binary_candidates", lambda: [cli])
+    monkeypatch.setattr(ollama_service, "_strict_ollama_binary_candidates", lambda: [cli])
     result = manager.verify_installation(expected_executable=str(cli.resolve()), timeout=3)
     assert result.status == "verified" and result.client_version == "0.12.6"
+
+
+def test_strict_discovery_continues_past_current_directory_and_relative_path(
+    manager, tmp_path, monkeypatch,
+):
+    """Exercise real PATH enumeration, not a mocked candidate list."""
+    name = "ollama.exe" if os.name == "nt" else "ollama"
+    cwd = tmp_path / "cwd"
+    relative = cwd / "relative"
+    trusted = tmp_path / "other"
+    for directory in (cwd, relative, trusted):
+        directory.mkdir()
+        binary = directory / name
+        binary.write_bytes(b"synthetic")
+        binary.chmod(0o700)
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("PATH", os.pathsep.join(("", str(cwd), "relative", str(trusted))))
+    monkeypatch.setattr(ollama_service.shutil, "which", lambda *a: pytest.fail("legacy lookup"))
+    assert manager.inspect_installation().executable == str((trusted / name).resolve())
+
+
+def test_strict_discovery_keeps_absolute_path_order(manager, tmp_path, monkeypatch):
+    name = "ollama.exe" if os.name == "nt" else "ollama"
+    first, second = tmp_path / "first", tmp_path / "second"
+    for directory in (first, second):
+        directory.mkdir()
+        binary = directory / name
+        binary.write_bytes(b"synthetic")
+        binary.chmod(0o700)
+    monkeypatch.setenv("PATH", os.pathsep.join((str(first), str(second), str(first))))
+    candidates = ollama_service._strict_ollama_binary_candidates()
+    assert candidates[:2] == [first / name, second / name]
+    assert candidates.count(first / name) == 1
+    assert manager.inspect_installation().executable == str((first / name).resolve())
+
+
+def test_legacy_discovery_keeps_existing_which_first(tmp_path, monkeypatch):
+    legacy = tmp_path / "ollama"
+    monkeypatch.setattr(ollama_service.shutil, "which", lambda name: str(legacy))
+    assert ollama_service.ollama_binary_candidates()[0] == legacy

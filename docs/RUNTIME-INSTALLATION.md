@@ -22,8 +22,10 @@ elif evidence.status == "candidate_found":
 
 Inspection is filesystem-only and distinguishes a candidate, no candidate
 in the checked locations, inaccessible/unknown state and an unsupported
-target. It never launches the GUI binary. The discovery scope is PATH and
-the existing common platform locations, not an exhaustive filesystem scan.
+target. It never launches the GUI binary. The discovery scope is absolute PATH entries in order and the existing common
+platform locations, not an exhaustive filesystem scan. Relative or empty PATH
+entries and current-directory candidates are not selected; a rejected early
+entry does not hide later absolute entries. The legacy public lookup is unchanged.
 A custom location should be placed on PATH. The explicit verification
 operation rechecks the selected path, executes its CLI version command
 once and accepts only a uniquely reported client version with a successful
