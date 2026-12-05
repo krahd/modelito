@@ -468,7 +468,7 @@ def _listening(process, resolved, actual_peer=None):
     return False
 
 
-def _observe(manager, directory, resolved, deadline, token, *, actual_peer=None):
+def _observe(manager, directory, resolved, deadline, token, *, actual_peer=None, require_peer=False):
     result = RuntimeOwnership(manager.provider, manager.endpoint, manager.application_id)
     _remaining(deadline, token)
     try:
@@ -493,7 +493,9 @@ def _observe(manager, directory, resolved, deadline, token, *, actual_peer=None)
             return replace(result, receipt_status="stale", process_running=False)
         if not _same(process, receipt):
             return replace(result, receipt_status="stale", process_running=True)
-        listener = _listening(process, resolved, actual_peer)
+        # A protocol observation without a unique peer cannot establish which
+        # process answered. Standalone ownership inspection has no such claim.
+        listener = None if require_peer and actual_peer is None else _listening(process, resolved, actual_peer)
         _remaining(deadline, token)
         return replace(
             result, receipt_status=("matched" if receipt.application_id == manager.application_id else "foreign"),
@@ -568,6 +570,7 @@ def _inspect_lifecycle(manager: RuntimeManager, *, timeout, cancellation, direct
             ownership = _observe(
                 manager, directory, resolved, deadline, token,
                 actual_peer=peers[0] if len(peers) == 1 else None,
+                require_peer=inspection.verified_runtime is True,
             )
         _remaining(deadline, token)
     except (RuntimeCancelledError, HTTPCallCancelled):
@@ -757,11 +760,8 @@ def _start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout, d
         ownership = _observe(
             manager, directory, resolved, deadline, token,
             actual_peer=attachment_peers[0] if len(attachment_peers) == 1 else None,
+            require_peer=inspection.verified_runtime is True,
         )
-        if inspection.verified_runtime is True and len(attachment_peers) != 1:
-            # A successful protocol result without one observed peer cannot
-            # establish that the recorded process served this request.
-            ownership = replace(ownership, listener_matches=None)
         result = replace(result, inspection=inspection, ownership=ownership)
         if inspection.verified_runtime is True and inspection.failure is None:
             _remaining(deadline, token)
@@ -877,6 +877,7 @@ def _stop(manager: RuntimeManager, *, timeout, cancellation, directory_context):
             ownership = _observe(
                 manager, directory, resolved, deadline, token,
                 actual_peer=peers[0] if len(peers) == 1 else None,
+                require_peer=inspection.verified_runtime is True,
             )
         result = replace(result, inspection=inspection, ownership=ownership)
         _remaining(deadline, token)

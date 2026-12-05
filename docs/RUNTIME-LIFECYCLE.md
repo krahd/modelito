@@ -119,9 +119,12 @@ does not cause an attempt on another port.
 | `cancelled` | Cancellation was observed. The same explicit cleanup report remains available. |
 
 Each result carries provider, canonical endpoint, application identity,
-operation ID, optional protocol inspection and ownership evidence. Attachment compares recorded listener evidence against the actual responding
-address, not merely another checked loopback address. If the responding peer
-is unavailable, the listener match remains unknown. A successful
+operation ID, optional protocol inspection and ownership evidence. Attachment, combined lifecycle inspection and stop assessment compare
+recorded listener evidence against the actual responding address, not merely
+another checked loopback address. If a successful protocol observation has no
+unique responding peer, its listener match remains unknown and the process
+listener is not queried. Standalone ownership inspection still checks the
+resolved target addresses without claiming to identify a protocol peer. A successful
 start is an observation of runtime availability, not model readiness,
 authentication, a service reservation or shutdown permission.
 

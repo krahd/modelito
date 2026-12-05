@@ -1198,6 +1198,18 @@ def test_attachment_checks_the_actual_responding_peer(synthetic, tmp_path, monke
         assert len(synthetic.launches) == 1 and synthetic.lookups == 1
         assert synthetic.children[0].signals == []
 
+        def observe(name):
+            if os.name == "nt":
+                return _candidate_observe(name, runtime)
+            return getattr(runtime, name)(timeout=3)
+
+        snapshot = observe("inspect_lifecycle")
+        assert snapshot.inspection.verified_runtime is True
+        assert snapshot.ownership.listener_matches is False
+        assert observe("stop").disposition == "external_left_running"
+        # Standalone receipt inspection still checks all resolved addresses.
+        assert observe("inspect_ownership").listener_matches is True
+
         # A successful protocol observation without a unique peer is not
         # evidence that the recorded process answered, even though a listener
         # matches one checked address.
@@ -1212,6 +1224,24 @@ def test_attachment_checks_the_actual_responding_peer(synthetic, tmp_path, monke
         assert unknown.disposition == "attached", unknown
         assert unknown.ownership.receipt_status == "matched"
         assert unknown.ownership.listener_matches is None
+        snapshot = observe("inspect_lifecycle")
+        assert snapshot.inspection.verified_runtime is True
+        assert snapshot.ownership.receipt_status == "matched"
+        assert snapshot.ownership.listener_matches is None
+        stopped = observe("stop")
+        assert stopped.disposition == "ownership_unknown"
+        assert stopped.ownership.listener_matches is None
+        assert observe("inspect_ownership").listener_matches is True
+
+        # Missing peer evidence also must not trigger a listener query that
+        # could turn a valid receipt/process observation into an error.
+        def forbidden_listener_query(**_kwargs):
+            pytest.fail("Listener query without a unique responding peer")
+
+        monkeypatch.setattr(synthetic.children[0], "net_connections", forbidden_listener_query)
+        assert start(runtime).ownership.receipt_status == "matched"
+        assert observe("inspect_lifecycle").ownership.listener_matches is None
+        assert observe("stop").disposition == "ownership_unknown"
         assert receipt_path(runtime).read_bytes() == before
         assert len(synthetic.launches) == 1 and synthetic.lookups == 1
         assert synthetic.children[0].signals == []
