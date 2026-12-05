@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-05 03:16
+Last updated: 2026-12-05 15:43
 
 ## Project purpose
 
@@ -12,124 +12,56 @@ test fallbacks.
 
 ## Current state
 
-- Strict discovery #62 merged at `29c43fe6f0f0942c5b940bb3e030816b2d683c6d`; six applicable checks passed, including 1461/67 on Python 3.12, 999/79 on Windows and 54 Disk Organiser checks. All six changed blobs match the reviewed candidate; all seven main-push CI jobs passed. The package verification candidate adds sdist-to-wheel build, metadata checks and a clean isolated no-dependency wheel installation with exact Python source comparison and candidate capability smoke. It also repairs the tag workflow's checkout-shadowed import gate. No tag, version bump or publication; exact-head CI and native acceptance remain pending.
+The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
+tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
+[BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Source candidates are
+implemented through PR #63. They have not been published or activated for
+ordinary BatLLM installations, which still pin Modelito 1.4.9.
 
-- Attachment peer-evidence repair #60 is merged at `2e84058a53d86a38ca5a86495b46cb9f29374716`; the tree exactly matches reviewed head `f7e23329c62c235d25c8ec9c661884a62cbb26c1`. All six applicable PR checks passed (Python 3.12 1458/67, Windows 996/79, both Disk Organiser 27/27, lint/typing). Post-merge CI pending. Follow-up applies the same unique-peer requirement to combined inspection and stop assessment, skipping the listener query entirely when successful protocol evidence has no unique peer. Standalone ownership inspection remains unchanged. Exact-head follow-up CI pending; no Windows activation or release change.
+The [5 December adversarial audit](docs/audits/CONSOLIDATION-2026-12-05.md)
+records exact revisions, passing baselines and independently reproduced gaps.
+Its three new P2 classes remain open: native streaming/download completion can
+precede HTTP-frame validation (F1), and two BatLLM consumer paths normalise
+invalid endpoints before strict preflight (F2/F3). An inherited installer-smoke
+timeout can leave a test-owned descendant alive after staging cleanup (F4).
+These findings are not repaired by the documentation update.
 
-- Native Windows process restart verification candidate extends the real disposable-child fixture to exercise observed process exit, foreign-application refusal and guarded same-application restart. PR #58 merged at `fe443bc5f4e68edbd3f7b6652597fc4e05519d8b` from `c95e85510f21d5933a2f947c7a732ce840908b8b`; all three changed blobs match. Six applicable PR checks passed (Python 3.12 1457/67, Windows 995/79, including the real-child restart, lint/typing and Disk Organiser compatibility). Main CI pending. This is not Ollama or GUI acceptance. A follow-up native fixture exercises simultaneous same-app stale restart and foreign attachment with no new lookup, launch or receipt transfer. PR #59 merged at `3819ebb9917f72be64e0fa6a983402b2fa026334` from `2248da8b74450176d1fdb8218807f8b8e02bd906`; all three changed blobs match. All six applicable PR checks passed (Python 3.12 1457/67, Windows 995/79, Disk Organiser compatibility and lint/typing); main CI pending. PR #58 main CI succeeded.
+| Surface | Implemented source capability | Remaining boundary |
+| --- | --- | --- |
+| Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | F1/F3, native application acceptance and public activation; typed recording remains unsupported |
+| Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | F1/F2, native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
+| Installation | Read-only discovery, explicit CLI version evidence and official user-mediated setup plans; both BatLLM interfaces delegate | Real installer/signature/native first-run acceptance; planning is not installation |
+| Windows lifecycle | Internal private NTFS/ACL/handle/receipt/lock components and disposable-child process/restart fixtures | Public lifecycle remains disabled pending its native acceptance/activation gate |
+| Resource guidance | Read-only memory/disk evidence and conservative exact-tag catalogue guidance, adopted by both BatLLM interfaces | Native resource/store/selection evidence; no compatibility or performance guarantee |
+| Hosted typed route | Explicit synchronous `openai-responses` registration, bounded transport and headless BatLLM research consent | Paid/live acceptance, desktop selection and release; legacy `openai` remains Chat Completions; no implicit hosted substitution |
+| Package verification | Wheel built from sdist, isolated no-dependency installation, metadata/capability checks and exact installed Python-source comparison; paired candidate CI | Authorised publication and exact public consumer-pin changes |
 
-- Internal Windows guarded stale-receipt retirement candidate permits an explicit start to retire only dead same-application provenance under the existing lock, after a second process-absence observation, exact native identity/content comparison and verified namespace absence. Foreign/live/reused/uncertain state is preserved. PR #57 merged at `d3a81e102140482378204c6fb254c1e23235d60b` from `44895f1dddc27824eb20ecaf1e1a76dc0beab763`; all four changed blobs match. All six applicable PR checks passed (Python 3.12 1457/67, Windows 995/79, actual Disk Organiser 27/27 per environment, lint/typing). Five native filesystem cases use synthetic process identities; main CI succeeded. Public Windows activation remains gated.
+The [actual Disk Organiser audit](docs/audits/EXISTING-CONSUMERS-2026-12-04.md)
+verifies selected SDK calls against its pinned 1.4.3, published 1.4.9 and candidate
+source. Its existing default-dispatch and administration-target gaps remain
+consumer-owned; this is bounded compatibility evidence, not complete acceptance.
 
-- Native Windows process-evidence test uses the existing detached launcher with a disposable Python HTTP fixture, real psutil process/listener inspection, native private receipts, conservative stop and verified direct-child failure cleanup. PR #56 merged at `191cbf4051804e97f0b918d42c06ee0bb3694e1b` from `278623b45aadceb9996031661cb225b2be835577`; compare reports no changed files. All six applicable PR checks passed (Python 3.12 1457/62, Windows 990/79 including real-child case, both Disk Organiser 27/27 and lint/typing). Main CI succeeded. This is not actual Ollama or GUI acceptance; production Windows activation remains disabled.
+The migration is additive until verified replacements are activated and the
+superseded implementations are removed from BatLLM. Its ordinary download A4
+remains open. The workshop
+fork is deferred until local integration and the public contract are stable.
 
-- Internal Windows read-only lifecycle observation candidate opens the verified native root without final-directory write access, never creates state or acquires locks, and composes existing ownership, direct protocol and conservative stop assessments. Native missing-name evidence is distinct from unsafe or unknown state. Tests cover absent/unsafe roots, matched/foreign/stale receipts, unchanged state and cancellation with synthetic child identities. PR #55 merged at `b02a0b44bb0478fa20e7d55e426fb95e605a78f9` from reviewed head `5623416e1c2e7ac761d85b4ad61189e06b56ceae`; all five changed blobs match. All six applicable PR checks passed (Python 3.10–3.12 each 1457/61, Windows 989/79 including six new native cases, both Disk Organiser 27/27, lint and typing). Main verification pending; public Windows gate and native process/GUI acceptance remain unchanged.
+Published baseline and established surfaces:
 
-- POSIX receipt-publication hardening candidate preserves pre-existing temporary names and replacements instead of unlinking them after a failed exclusive open or publication. Cleanup checks the still-held descriptor and current private object identity; uncertain objects are left alone. PR #53 is merged at `ed346c6563e60790a74e1e77cd5c450581ed0c38`; its tree matches exact tested head `c8549c0`. All six applicable PR checks passed (1457/49 per Python 3.10–3.12, Windows 977/79, both Disk Organiser 27/27 and lint). Main verification pending. This does not activate Windows lifecycle or change established-service authority.
-
-- Internal Windows start-composition candidate uses the existing lifecycle start body with a held verified NTFS root, participating sentinel lock, bounded receipt parsing and exclusive publication. Only acknowledged exact same-invocation publication may be retired after verified failure cleanup; unknown publication and stale pre-existing receipts are preserved. Lock contention alone is retried under the existing budget. PR #54 merged at `3e1470ab1229f9fb6580865fc3fcf27762b1a911` from `096029a82155e4670a05cc778d89a11a44bd9787`; all four changed blobs match. All six applicable PR checks passed (Python 3.10–3.12 each 1457/55, Windows 983/79, actual Disk Organiser 27/27 per environment, lint and typing). All seven subsequent main checks passed. Public Windows lifecycle remains gated; native process/GUI, OS-call timing and stale-receipt replacement remain open.
-
-- Internal Windows directory-relative private-child candidate opens or exclusively creates one restricted component under a caller-held verified directory. It supplies a protected owner-only creation descriptor, disables final reparse traversal, verifies both object identities/ACLs and closes the child handle on context exit. Native fixtures cover exclusive creation/reopen, missing objects, unsafe parents/children, hard links and junctions; exact-head CI pending. The follow-up internal lock candidate provides immediate exclusive byte-range acquisition on an existing verified private sentinel, explicit contention and exception-safe release, without file creation or mutation. Initial native tests exposed incompatible full-access/no-delete sharing. The repair narrows sentinel handle access without sharing deletion; separate-process and competing-handle tests are rerunning. PR #46 is merged; all seven subsequent main checks passed. Explicit sentinel initialization now has a separate candidate using FILE_OPEN_IF under a verified parent, with same-handle locking, empty-file validation and no overwrite or ACL repair. PR #47 is merged and all seven main checks passed. An internal exclusive receipt-publication candidate now writes and flushes a bounded private temporary file and renames the exact source handle without replacing existing destinations. PR #48 is merged and its subsequent main CI workflow succeeded. A bounded internal receipt reader now uses a verified relative handle with read-only sharing, exact byte-count and metadata checks, returning bytes and identity without parsing or mutation. PR #49 is merged; its subsequent main CI workflow succeeded. A separate internal guarded retirement candidate compares the previously observed exact bytes and identity on the same exclusive handle before requesting native deletion on close. PR #50 is merged and all seven subsequent main checks passed; disposition is not proof of namespace absence. An internal root acquisition candidate now holds a fixed NTFS volume root and every non-reparse ancestor, supports exclusive creation of the final private directory only, and verifies the final owner-only ACL. PR #51 is merged after all six applicable PR checks passed (Python 3.10–3.12 each 1452/48, Windows 974/76, four native root cases, actual Disk Organiser 27/27 per environment, lint); all four changed blobs match the verified candidate. A follow-up distinguishes actual missing-name evidence from unsafe/unknown opens and adds explicit final-only root initialization under the same held parent. PR #52 is merged after all six applicable checks passed (Python 3.10–3.12 each 1454/49, Windows 977/76, actual Disk Organiser 27/27 per environment, lint); all four changed blobs match the verified head. Post-merge CI succeeded (run 47408528326). Windows lifecycle integration and activation remain unavailable.
-
-- Explicit OpenAI Responses Client candidate: named `openai-responses` or direct `OpenAIResponsesProvider` with `ChatOptions`, explicit credentials, model, deadline and token budget. Legacy generation, streaming, discovery and automatic selection are refused. Existing `openai` Chat Completions behaviour remains unchanged. Loopback Client regression cases added; exact-head CI pending. No paid inference, BatLLM cloud activation, release or dependency change.
-
-- Internal Responses transport candidate adds one explicit, bounded text-only POST through the existing total-deadline HTTP transport and the strict output parser. Request settings are allowlisted; explicit output-token budget, credentials and timeout are required, storage defaults false, and generation controls are independent of capture. No redirects, ambient proxies, retries, tools, continuation or provider registration. Initial head passed all six applicable PR checks, including 1,354/16 on Python 3.12; a review follow-up adds separate requested/reported control evidence, safe request IDs and Windows transport coverage. PR #43 is merged and all seven main checks passed; hosted live acceptance and BatLLM integration remain pending. No API call, package publication or dependency change is performed.
-
-- Internal [Windows private-handle evidence candidate](docs/WINDOWS-PRIVATE-HANDLE.md) adds native owner and protected DACL verification for already-open NTFS objects. No lifecycle activation, creation, ACL repair, locking or process mutation. Native disposable-object CI passed at `adc5842d`: all six applicable PR checks, 1,303 passed / 16 skipped per Python 3.10–3.12, 765 / 72 Windows regressions including all eleven native ACL cases, both 27-test Disk Organiser checks and lint. The initial type-check error and a native fixture whose supplied DACL was automatically protected were repaired; the fixture now explicitly clears and verifies the control bit before testing the refusal. Safe namespace, receipt and lock operations remain separate gates. This is not Windows lifecycle activation.
-
-- Internal [Responses output contract candidate](docs/RESPONSES-OUTPUT-CANDIDATE.md) implements bounded unit-8 payload mapping and deterministic regression fixtures. No hosted transport, advertised capability, credential use, paid inference or provider default change. Initial head `caa0b787` passed all six applicable PR checks (1,300 passed / 5 skipped on each Python 3.10–3.12, 754 / 71 Windows Ollama regressions, lint and both 27-test Disk Organiser compatibility suites). The follow-up `3da71b24` validates the native response envelope and zero usage; all six applicable PR checks passed (1,302 passed / 5 skipped on each supported Python); PR #41 is merged. Windows ACL and local native acceptance remain open.
-
-- Explicit shared-storage deletion candidate verifies the confirmed installed tag/digest, refuses running targets and aliases, and requires native acknowledgement plus observed installed-tag absence. No automatic unload or retry; native acceptance remains open. Paired BatLLM candidate #85 is merged; all 22 subsequent BatLLM main checks and seven Modelito main checks passed.
-
-- The explicit shared-runtime unload candidate checks the confirmed installed digest and current running inventory before sending one no-prompt unload request. It requires a native unload acknowledgement and subsequent observed running-inventory absence; changed or ambiguous identities fail without mutation. No real model is unloaded by tests; BatLLM candidate adoption is merged through #85. Native acceptance and public release remain open.
-
-- A separate read-only running-model inventory candidate (`RuntimeManager.list_running_models`) queries `/api/ps` under the existing deadline/cancellation transport, retaining provider-reported memory counters and expiry separately from installed inventory and readiness. No model mutation or consumer activation is introduced. All six applicable PR checks passed at `953c81c296abe83822f960a664b2f5f7e2143563`; native evidence remains pending.
-
-- [Runtime installation evidence candidate](docs/RUNTIME-INSTALLATION.md) separates read-only CLI discovery, explicit version verification and official user-mediated installation/update plans. A candidate or opened installer is not success; remote targets and unsupported platforms are refused. No script, installer, browser or service is started. Native installer execution, signature verification, BatLLM adoption and acceptance remain open. The first reviewed revision passed all six applicable remote checks: Python 3.10–3.12 each 1,209 passed / 5 skipped, Windows regressions 699 passed / 65 skipped, lint and actual Disk Organiser compatibility (27/27 in each environment). The follow-up adds resolved macOS GUI-link rejection and a real synthetic CLI subprocess test; its exact-head verification is tracked in PR #36.
-
-- The [local resource evidence candidate](docs/RESOURCE-ASSESSMENT.md) adds read-only host memory/disk observations, an explicitly scoped conservative comparison and four dated exact-tag Ollama catalogue estimates. No compatibility guarantee, auto-selection, installation, network request or dependency change is introduced. Eighteen isolated focused tests passed on Python 3.13, including an optional system-probe access failure. All six applicable integrated checks passed at `1e29bb91`: Python 3.10–3.12 each 1073 passed / 5 skipped, Windows regressions 628 passed, actual Disk Organiser 27 passed in each of two environments, and lint passed. Documentation build and self-hosted live integration were skipped. Consumer adoption and native evidence remain pending. This independent unit-4 slice does not replace the active lifecycle/installation work.
-
-- The agreed [consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) is tracked in [#27](https://github.com/krahd/modelito/issues/27), with dependent [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). The first paired inference candidate is implemented in source: strict typed native non-streaming Ollama chat and opt-in desktop/research consumption. Modelito owns inference/runtime mechanisms; BatLLM retains game/research policy, consent and UI. The [compatibility inventory](docs/audits/INFERENCE-COMPATIBILITY-2026-12-04.md) records the boundaries. Native acceptance and publication remain open; ordinary BatLLM installations still use published 1.4.9.
-
-- [Typed native inference](docs/TYPED-CHAT.md) is explicitly selected with `ChatOptions` on the existing `Client.chat`, or through `Client.stream_events`. Native chat and empty-history generate preserve exact answer text, separately captured thinking, completion/model/usage, strict inputs and one generation attempt. The context-managed event stream emits provisional channel deltas and one verified final Response; cancellation, protocol/cleanup failure or an expired total deadline cannot publish a result. Raw and reasoning capture default off. Legacy calls/Response fields remain compatible. Hosted typed adapters and typed recording/replay remain unsupported.
-
-- The initial [runtime download candidate](docs/RUNTIME-DOWNLOADS.md) provides
-  endpoint-bound inventory and native Ollama downloads with active cancellation,
-  total deadlines, per-layer progress and verified terminal inventory. It
-  preserves remote-alias metadata and does not equate presence with local
-  weights. No local executable, fallback, redirect or automatic retry is used.
-  Installation evidence is now integrated separately;
-  legacy helpers and published consumer defaults remain available.
-
-- [Runtime inspection and preparation](docs/RUNTIME-READINESS.md) separate
-  read-only protocol/model-presence observations from an explicit no-prompt
-  warm-up. Version, inventory and preparation share one deadline and endpoint;
-  known remote aliases and malformed/truncated responses cannot become ready
-  results. Installation, ownership and readiness remain unknown after inspect.
-  No CLI, process, file or preference mutation is implicit.
-
-- The [local lifecycle candidate](docs/RUNTIME-LIFECYCLE.md) adds explicit
-  start/attach, direct read-only protocol/provenance inspection and conservative
-  stop assessment.
-  Local process creation uses verified private POSIX state, frozen loopback
-  destinations, exact child/listener attribution and separate bounded cleanup.
-  Receipts never establish exclusive use; established services are preserved.
-  Candidate start now uses the shared read-only installation discovery instead
-  of the legacy executable resolver; no implicit CLI version probe is introduced.
-  Windows returns an explicit private-state capability limitation until ACL
-  support is implemented and natively verified. This is an opt-in source
-  candidate, not a complete portable lifecycle release.
-
-- Typed inference, downloads, native generate/streaming, readiness and the
-  actual-consumer audit are integrated on canonical `main` through PRs #29–33.
-  Their verified source trees and acceptance limits are preserved. The paired
-  BatLLM integration is recorded in its own tracker; no public release or
-  consumer dependency activation has occurred.
-
-- Package metadata and public PyPI version: `1.4.9`, including the stream and
-  response contract repairs described in Recent changes.
-- The [actual Disk Organiser audit](docs/audits/EXISTING-CONSUMERS-2026-12-04.md)
-  verifies selected SDK calls against its pinned 1.4.3, published 1.4.9 and
-  candidate source. Its explicit wrapper remains compatible with the tested
-  candidate. The default provider dispatch resolves the SDK module instead
-  of the wrapper and uses application heuristics; legacy administration also
-  retains endpoint-selection gaps. These are existing consumer-owned findings,
-  not complete product acceptance. Consumer source and dependency pins remain
-  unchanged.
-- Follow-up source repairs are unreleased: explicit first raw-stream errors
-  propagate in non-strict mode, and served streams close their upstream on
-  completion, early closure or cancellation. An active synchronous read
-  finishes before deferred cleanup; cancellation does not wait for it.
-- Release tag `v1.4.9` points to `65c7232bd8b13937a1f797ba90bbf78d7a3b9936`.
-  Trusted PyPI publication and the GitHub release completed; public package
-  Python source matches the release checkout.
-- Release tag `v1.4.8` points to `58b9a41af4a3be0301a6ca896688bf80602fd8b9`.
-  Trusted PyPI publication and the GitHub release completed. A fresh uncached
-  public-PyPI installation, package source equality and live checks are verified.
-- Active focus: bounded BatLLM contract repairs and consumer migration. Warm-up
-  validates completion/model identity without replay; native HTTP uses total
-  deadlines; terminal stream fields are validated; readiness checks Ollama's
-  version endpoint within budget; generic startup no longer downloads models.
-- BatLLM's 1.4.9 dependency update is merged into canonical `main` through
-  PR #73. Runtime and Homebrew pins target 1.4.9, and the local BatLLM
-  environment uses the published package.
-- Python: 3.10–3.12.
-- Licence: MIT.
-- Hosted providers include OpenAI, Anthropic/Claude, Gemini, and Grok.
-- Local providers include Ollama, BaseRT, vllm-mlx, oMLX, and generic
-  OpenAI-compatible HTTP servers.
-- `modelito-serve` exposes OpenAI-compatible models, chat-completions, and
-  embeddings endpoints.
-- `modelito-doctor` and `check_provider_ready()` provide read-only provider
-  diagnostics.
-- `modelito-benchmark-local` measures conversational latency for already-running
-  OpenAI-compatible local runtimes.
-- Raw OpenAI chat-completions passthrough is supported by raw-capable providers
-  for tool-calling and metadata-preserving integrations.
-- Ollama helpers cover installation detection, local service control, model
-  lifecycle/readiness, download, preload, and diagnostics while keeping
-  mutating operations explicit.
-- `RecordingProvider` / `ReplayProvider` provide JSONL cassette recording and
-  deterministic replay.
+- Package metadata and the published baseline remain `1.4.9`; tag `v1.4.9`
+  identifies `65c7232bd8b13937a1f797ba90bbf78d7a3b9936`. Candidate metadata uses
+  the same version, so exact source origin is required to distinguish it.
+- Python 3.10–3.12; MIT licence; hosted SDK dependencies remain optional.
+- Legacy providers include OpenAI, Anthropic/Claude, Gemini and Grok; local
+  providers include Ollama, BaseRT, vllm-mlx, oMLX and generic compatible HTTP.
+- `modelito-serve` provides compatible models/chat-completions/embeddings routes;
+  raw-capable adapters preserve protocol metadata. `modelito-doctor`, local
+  benchmarking and read-only readiness diagnostics remain available.
+- Legacy JSONL `RecordingProvider`/`ReplayProvider` remain available; this does
+  not imply strict typed recording support.
+- Follow-up raw-stream and served-stream cleanup repairs remain unreleased.
+  Detailed historical source/check evidence is retained in PRs, dated audits
+  and the earlier Git snapshots rather than treated as pending implementation.
 
 ## Local runtime policy
 
@@ -272,6 +204,20 @@ Local runtime policy, benchmark usage, capability caveats, and upstream sources
 are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
+
+The 5 December audit at `aea074dbefefaaa9d16ede78f03715b067ab265e`
+passed **1,470 tests, 63 skipped**, on Linux/Python 3.12.16. Paired BatLLM
+passed **744/4 plus four core** against that source and **480/268 plus four core**
+against actual published 1.4.9 (passed/skipped). PR #94's focused packaging checks
+passed **60/2**; its exact head `8727f018…` had 19 successful remote checks.
+Additional loopback/temporary-process probes independently reproduced F1–F4.
+Passing baselines do not resolve those newly demonstrated negative cases.
+No real Ollama/model, paid hosted, native GUI or real installer acceptance was run.
+
+### Earlier scoped validation evidence
+
+The following results retain their original revisions and scope; they are not
+fresh sign-off of the current candidate or proof that F1–F4 are repaired.
 
 - Combined lifecycle/resource candidate (4 December 2026, including merged
   resource-assessment PR #34): **1,185 passed, 1 skipped**
@@ -569,8 +515,8 @@ Historical release/audit evidence below is retained with its original scope.
   from automated checks and is tracked in BatLLM's own `STATUS.md`.
 - Complete native acceptance and release validation of the opt-in typed
   inference, streaming, downloads and readiness candidates. Continue paired
-  lifecycle consumer and installation work, plus private Windows ACL capability
-  before portable lifecycle activation. The actual Disk Organiser audit
+  native consumer and installer acceptance, plus the public Windows activation
+  gate after its implemented internal ACL/state/process components. The actual Disk Organiser audit
   provides bounded consumer evidence; default dispatch and administration
   targeting still need a separately scoped consumer repair. Keep the legacy
   `summarize()` contract and published dependency pins unchanged until release.
@@ -600,7 +546,7 @@ winner table.
 
 ## Next steps
 
-Priority: verify paired lifecycle consumption and remote checks, then continue explicit installation/detection and private Windows ACL capability through units 3/5b. Typed native streaming/generate (unit 2b), inference, downloads, readiness and actual Disk Organiser SDK parity have passed their applicable local/remote gates and upstream integration. Existing consumer defects, native acceptance and verified public release activation remain open; hardware/catalogue and full native onboarding remain subsequent delivery work. Keep workshop/layout, consent and research policy in BatLLM; remove each duplicate runtime mechanism only after its replacement is verified. The workshop fork remains deferred until local integration and the public contract are stable. The following existing diagnostic and maintenance tasks remain relevant; they are not a competing roadmap.
+Priority: repair audit F1–F3 with paired negative regressions and F4 before relying on installer-timeout cleanup. Complete native/application acceptance and the separately authorised verified release, then activate exact consumer pins and remove replaced technical mechanisms. Existing installation, resource, Windows-internal and Responses candidates need their remaining acceptance evidence; further candidate additions do not satisfy unit 5b removal or unit 7 non-technical installation. Preserve BatLLM consent, prompts, retries, histories, records and game policy. Keep the workshop fork deferred until local integration and the public contract are stable. The diagnostic and maintenance tasks below remain relevant without becoming prerequisites for these repairs.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
@@ -659,4 +605,4 @@ Priority: verify paired lifecycle consumption and remote checks, then continue e
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-05 03:16
+Last updated: 2026-12-05 15:43

@@ -8,9 +8,12 @@ and ordinary BatLLM installation do not acquire this API from a documentation
 change. Candidate source still carries the existing package version; record
 the source revision as well as the installed version when testing it.
 
-Legacy calls remain available. Hosted typed adapters and typed recording/replay
-remain unsupported. Their proposed interfaces in the implementation plan are
-future work, not current capability claims. The
+Legacy calls remain available. The separate
+[Responses Client candidate](RESPONSES-CLIENT-CANDIDATE.md) provides explicitly
+selected, non-streaming hosted typed chat as `openai-responses`. The existing
+`openai` Chat Completions adapter, other hosted adapters and typed
+recording/replay do not advertise typed support. Hosted live acceptance and
+public release activation remain pending. The
 [compatibility inventory](audits/INFERENCE-COMPATIBILITY-2026-12-04.md) identifies
 the consumers and validation boundaries.
 
@@ -120,12 +123,14 @@ from modelito import get_provider_capabilities
 assert get_provider_capabilities("ollama") == frozenset({
     "typed_chat", "typed_generate", "typed_stream",
 })
+assert get_provider_capabilities("openai-responses") == frozenset({"typed_chat"})
 ```
 
 This is adapter capability inspection without provider construction or a
 generation request. It does not certify a particular model, server version,
-reasoning control, or exposed channel. Other currently registered providers
-do not advertise this typed contract.
+reasoning control, or exposed channel. The Responses candidate requires explicit
+provider selection, credentials, model, deadline and output-token budget; see
+its separate contract. Other registered providers do not advertise typed support.
 
 Typed chat dispatch requires an explicitly declared `supports_typed_chat =
 True` marker and a callable adapter method. Event streaming uses its separate
