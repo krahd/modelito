@@ -49,7 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -m 700 "$RUNNER_TEMP/modelito-native-release"
-          curl --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 420 \
+          curl --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 420 --max-filesize 1648243083 \
             'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-linux-amd64.tar.zst' \
             --output "$RUNNER_TEMP/modelito-native-release/ollama-linux-amd64.tar.zst"
       - name: Exercise real native Ollama in a private disposable store

@@ -30,9 +30,13 @@ MODEL = "qwen3:0.6b"
 MODEL_DIGEST_PREFIX = "7df6b6e09427"
 
 
+class AcceptanceFailure(RuntimeError):
+    """A fixed, locally defined diagnostic code."""
+
+
 def require(condition, message):
     if not condition:
-        raise RuntimeError(message)
+        raise AcceptanceFailure(message)
 
 
 def new_endpoint():
@@ -153,7 +157,7 @@ def run(args, report):
             except RuntimeCancelledError:
                 pass
             else:
-                raise RuntimeError("native_pull_cancellation_not_observed")
+                raise AcceptanceFailure("native_pull_cancellation_not_observed")
             require(operation.result is None, "cancelled_pull_published_completion")
             report["pull_cancellation"] = {
                 "provisional_event": True, "result_published": False,
@@ -216,7 +220,7 @@ def main():
     except Exception as exc:
         report["failure_type"] = type(exc).__name__
         # Only locally defined fixed diagnostic codes may appear in CI logs.
-        if isinstance(exc, RuntimeError) and str(exc).replace("_", "").isalnum():
+        if isinstance(exc, AcceptanceFailure):
             report["failure_code"] = str(exc)
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["result"] == "passed" else 1
