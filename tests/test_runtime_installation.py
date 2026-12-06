@@ -319,7 +319,46 @@ def test_distribution_rejects_unverified_evidence(manager, official_release, cha
         manager.validate_installation_distribution(
             manager.plan_installation(), artifact=asset, release_version="0.40.18",
         )
-    assert error.value.code == code
+    # A recently rewritten file can also expose a changed identity/timestamp
+    # during the held-file checks on Windows. Both outcomes are safe refusal;
+    # the independent wrong_digest case still requires the exact digest error.
+    if change == "changed_file":
+        assert error.value.code in {"distribution_changed", "distribution_digest"}
+    else:
+        assert error.value.code == code
+
+
+def test_distribution_refuses_replacement_during_metadata_lookup(manager, official_release, monkeypatch):
+    from modelito.runtime import RuntimeOperationError
+
+    asset, digest, _, _ = official_release
+    size = asset.stat().st_size
+    # Keep the old inode alive so replacing it cannot reuse that identity.
+    def official_asset(*args):
+        asset.rename(asset.with_name("previous"))
+        asset.write_bytes(b"x" * size)
+        return size, digest
+
+    monkeypatch.setattr(installation, "_official_asset", official_asset)
+    with pytest.raises(RuntimeOperationError) as error:
+        manager.validate_installation_distribution(
+            manager.plan_installation(), artifact=asset, release_version="0.40.18",
+        )
+    assert error.value.code == "distribution_changed"
+
+
+def test_distribution_cancelled_before_metadata_lookup(manager, official_release):
+    from modelito.runtime import CancellationToken, RuntimeCancelledError
+
+    asset, _, _, requests = official_release
+    token = CancellationToken()
+    token.cancel()
+    with pytest.raises(RuntimeCancelledError):
+        manager.validate_installation_distribution(
+            manager.plan_installation(), artifact=asset, release_version="0.40.18",
+            cancellation=token,
+        )
+    assert not requests
 
 
 def test_distribution_rejects_wrong_scope_before_network(manager, official_release):
