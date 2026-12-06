@@ -1,0 +1,60 @@
+# Native Ollama candidate acceptance
+
+`scripts/check_native_ollama.py` exercises the installed strict typed candidate
+against an **existing local Ollama service and an explicitly selected installed
+model**. The canonical entry point is the gated self-hosted
+`Integration — Ollama` workflow. Hosted pull-request tests exercise the runner
+with a disposable HTTP fixture; that is not native acceptance.
+
+The self-hosted workflow requires `OLLAMA_MODEL` as a repository variable.
+`OLLAMA_ACCEPTANCE_ENDPOINT` may select a different numeric HTTP loopback origin
+with an explicit port; the default is `http://127.0.0.1:11434`.
+`OLLAMA_ACCEPTANCE_DIGEST` optionally binds the run to the exact expected model
+manifest digest. No installer, download, upgrade, process start/stop, unload or
+delete runs. The selected model is explicitly warmed with the runtime facade's
+documented 30-minute keep-alive, followed by five bounded generation calls.
+Known remote/cloud inventory aliases are refused before preparation or inference.
+
+The same repository-native entry point is available in an authorised existing
+development or installed-candidate environment:
+
+```bash
+python scripts/check_native_ollama.py \
+  --endpoint http://127.0.0.1:11434 \
+  --model EXACT_INSTALLED_TAG \
+  --allow-inference \
+  --output-json /existing/evidence/native-ollama.json
+```
+
+The explicit permission flag is mandatory. An unavailable service, absent or
+changed selected model, transport error, incomplete answer or missing terminal
+outcome produces a nonzero exit, never a successful skip. The evidence file must
+be new and writable before any request. Each operation has a finite timeout
+(`--timeout`, default 120 seconds); this is not a single deadline for the whole
+multi-operation acceptance run. `--num-predict` defaults to 256 and can be raised
+explicitly up to 8,192 for models whose reasoning uses that budget. Acceptance
+does not assume deterministic wording or equal samples across independent calls.
+
+## Evidence and scope
+
+The JSON records the imported Modelito version and a digest of its actual Python
+source, platform/Python identity, reported runtime version, installed model
+identity/digest, preparation, four chat/generate synchronous/streamed outcomes,
+and client closure after a real provisional event. It verifies exact answer and
+separate exposed reasoning against each call's captured native frames, terminal
+completion, usage fidelity and streamed assembly. Capture is transient: generated
+text, raw frames and provider exception messages are not written to the report.
+Reasoning absence is recorded honestly; a non-reasoning model cannot establish
+empirical acceptance of returned reasoning.
+
+Closure records that no verified response was published and that local closure
+completed promptly. It does not establish server-side cancellation or a stalled
+read; adversarial transport fixtures remain separate evidence. Read-only local
+resource observations are included. An optional absolute `--model-store` path is
+caller-supplied, not evidence that this service actually uses that store.
+
+Passing this scope does **not** establish installer/update, model download,
+managed process lifecycle, native GUI/gameplay, serving-store identity, hosted
+provider or public release acceptance. Those gates retain their existing owners.
+Bind a retained workflow artifact to its exact commit/run and tested package;
+do not treat this document or a fixture report as a native run.

@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-06 01:20
+Last updated: 2026-12-06 02:05
 
 ## Project purpose
 
@@ -15,7 +15,7 @@ test fallbacks.
 The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
 tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
 [BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Source candidates are
-implemented through PR #65, with additional acceptance coverage in progress. They have not been published or activated for
+implemented through PR #66, with native acceptance infrastructure under review. They have not been published or activated for
 ordinary BatLLM installations, which still pin Modelito 1.4.9.
 
 The [5 December adversarial audit](docs/audits/CONSOLIDATION-2026-12-05.md)
@@ -27,9 +27,9 @@ applicable PR checks and all eight subsequent main checks passed.
 Strict NDJSON stream and pull completion now require bounded HTTP framing
 completion before success, including valid lengths, chunk separators and
 trailers; malformed framing headers and trailing provider errors are rejected.
-The acceptance matrix is being extended to exercise native generate directly
-as well as chat, including close-delimited controls. No native Ollama run or
-publication occurred.
+The acceptance matrix exercises native generate directly as well as chat,
+including close-delimited controls. PR #66 merged at `aa4112e0…` with seven
+successful PR and eight main checks. No native Ollama run or publication occurred.
 
 BatLLM [#96](https://github.com/krahd/BatLLM/pull/96) merged the scoped F2/F3
 endpoint repairs at `883e75795b8091a0223bc6bcc25529839268add4` (20 PR and
@@ -40,15 +40,15 @@ passed). F4 Windows descendant ownership and cleanup remain pending; staging
 is preserved when cleanup is uncertain. [#98](https://github.com/krahd/BatLLM/pull/98)
 merged preservation of explicitly selected typed inference and capture policy
 across New Game at `58e27d5688c66507dd4de4b33535212c19f72783` (20 PR
-checks passed, main checks pending). The desktop process-only candidate
-selector is not ordinary activation. BatLLM CI still needs pairing with the
-repaired upstream source. Published pins, native acceptance and release
-authorisation remain unchanged.
+checks passed). The desktop process-only candidate
+selector is not ordinary activation. BatLLM #99 paired the repaired upstream source and both real download
+confirmation workers at `8947ecf7…`; all 19 PR and 22 main checks passed.
+Published pins, native acceptance and release authorisation remain unchanged.
 
 | Surface | Implemented source capability | Remaining boundary |
 | --- | --- | --- |
-| Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | Repaired-source consumer pairing, native application acceptance and public activation; typed recording remains unsupported |
-| Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | Repaired-source consumer pairing, native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
+| Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | Native application acceptance and public activation; typed recording remains unsupported |
+| Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | Native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
 | Installation | Read-only discovery, explicit CLI version evidence and official user-mediated setup plans; both BatLLM interfaces delegate | Real installer/signature/native first-run acceptance; planning is not installation |
 | Windows lifecycle | Internal private NTFS/ACL/handle/receipt/lock components and disposable-child process/restart fixtures | Public lifecycle remains disabled pending its native acceptance/activation gate |
 | Resource guidance | Read-only memory/disk evidence and conservative exact-tag catalogue guidance, adopted by both BatLLM interfaces | Native resource/store/selection evidence; no compatibility or performance guarantee |
@@ -69,6 +69,17 @@ option; Modelito rejected those cases. Retain the strict native path rather
 than introduce SDK coercion and extra dependencies. No runtime dependency or
 native/live inference was added. The exact tested harness and evidence are
 linked in the audit; source integration remains subject to ordinary CI.
+
+The [native typed Ollama acceptance runner](docs/NATIVE-ACCEPTANCE.md)
+prepares an explicitly selected, already installed local model, verifies
+chat/generate synchronous and streamed answer/reasoning/terminal/usage fidelity,
+and checks client closure. Its report binds imported Python source and native
+runtime/model evidence without retaining generated text. It is gated behind
+explicit inference permission and the existing self-hosted integration workflow;
+missing runtime or model must fail, never count as a passing skip. Seventeen
+fixture regressions and the required hosted CI passed on PR #67's pinned source;
+these checks are not a real Ollama run. No real native acceptance or public
+release is claimed.
 
 The migration is additive until verified replacements are activated and the
 superseded implementations are removed from BatLLM. Its ordinary download A4
@@ -634,4 +645,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-06 01:20
+Last updated: 2026-12-06 02:05

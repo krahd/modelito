@@ -23,6 +23,10 @@ Notes for maintainers
   avoid running installers automatically. If you need automatic
   installation on your own runner, set the environment variable to
   `1` in your runner environment or modify the workflow.
+- The strict candidate acceptance step requires `OLLAMA_MODEL` to name an
+  installed local model. It fails when the service/model is unavailable;
+  a skipped legacy test is not native acceptance. See
+  [native acceptance scope and evidence](docs/NATIVE-ACCEPTANCE.md).
 
 Safety considerations
 
