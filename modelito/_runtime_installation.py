@@ -1,22 +1,32 @@
 """Explicit installation evidence and official user-mediated setup guidance.
 
 No installer, shell, browser, model download, or service start is executed.
+The explicit distribution verifier reads only official release metadata and a staged file.
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import json
 import os
+import platform
 from pathlib import Path
 import re
 import socket
 import stat
 import subprocess
 import sys
+import time
 from typing import Literal
 from urllib.parse import urlsplit
+from urllib.request import Request
 
 from . import ollama_service
-from .runtime import RuntimeFailure, RuntimeInstallation, RuntimeInstallPlan, RuntimeManager, _timeout
+from ._http_deadline import CancellationToken, urlopen
+from .runtime import (
+    RuntimeCancelledError, RuntimeFailure, RuntimeInstallation, RuntimeInstallPlan,
+    RuntimeManager, RuntimeOperationError, _cancellation, _remaining, _timeout,
+)
 
 _VERSION = re.compile(
     r"Warning: client version is ([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?)"
@@ -193,3 +203,182 @@ def verify_installation(
             "Check the official installation; server version alone is not CLI evidence.",
         ))
     return _result(manager, "verified", executable=expected_executable, version=versions[0])
+
+
+# Exact stable release selection only. Never execute a downloaded shell script
+# or silently select a different release, architecture, asset or repository.
+_RELEASE_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_RELEASE_API = "https://api.github.com/repos/ollama/ollama/releases/tags/v"
+_RELEASE_ASSETS = "https://github.com/ollama/ollama/releases/download/v"
+_RELEASE_METADATA_LIMIT = 2 * 1024 * 1024
+
+
+def _check_plan(manager: RuntimeManager, plan: RuntimeInstallPlan, release_version: str) -> None:
+    if (
+        not isinstance(plan, RuntimeInstallPlan)
+        or plan.status != "awaiting_user"
+        or plan != plan_installation(manager, plan.action)
+    ):
+        raise ValueError("Use the matching current local installation plan")
+    if not isinstance(release_version, str) or not _RELEASE_VERSION.fullmatch(release_version):
+        raise ValueError("Select an exact stable Ollama release version without a v prefix")
+
+
+def _distribution_asset() -> str:
+    system = _platform()
+    machine = platform.machine().lower()
+    if system == "darwin" and machine in {"arm64", "aarch64", "x86_64", "amd64"}:
+        return "Ollama.dmg"
+    if system.startswith("win") and machine in {"x86_64", "amd64", "arm64", "aarch64"}:
+        return "OllamaSetup.exe"
+    if system.startswith("linux"):
+        if machine in {"x86_64", "amd64"}:
+            return "ollama-linux-amd64.tar.zst"
+        if machine in {"arm64", "aarch64"}:
+            return "ollama-linux-arm64.tar.zst"
+    raise ValueError("No supported official distribution for this platform and architecture")
+
+
+def _distribution_error(code: str) -> RuntimeOperationError:
+    return RuntimeOperationError(
+        "Official Ollama distribution could not be verified", code=code,
+    )
+
+
+def _official_asset(release_version: str, name: str, deadline: float, token: CancellationToken) -> tuple[int, str]:
+    request = Request(
+        _RELEASE_API + release_version,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "modelito"},
+    )
+    try:
+        with urlopen(
+            request, timeout=_remaining(deadline, token), cancellation=token,
+            follow_redirects=False, use_proxies=False,
+        ) as response:
+            if response.status != 200:
+                raise _distribution_error("release_metadata")
+            body = response.read(_RELEASE_METADATA_LIMIT + 1)
+        _remaining(deadline, token)
+        if len(body) > _RELEASE_METADATA_LIMIT:
+            raise _distribution_error("release_metadata")
+        metadata = json.loads(body)
+        if (
+            not isinstance(metadata, dict)
+            or metadata.get("tag_name") != "v" + release_version
+            or metadata.get("draft") is not False
+            or metadata.get("prerelease") is not False
+            or not isinstance(metadata.get("assets"), list)
+        ):
+            raise _distribution_error("release_metadata")
+        matching = [
+            asset for asset in metadata["assets"]
+            if isinstance(asset, dict) and asset.get("name") == name
+        ]
+        if len(matching) != 1:
+            raise _distribution_error("release_asset")
+        asset = matching[0]
+        size, digest = asset.get("size"), asset.get("digest")
+        if (
+            asset.get("state") != "uploaded"
+            or asset.get("browser_download_url") != _RELEASE_ASSETS + release_version + "/" + name
+            or type(size) is not int or size <= 0
+            or not isinstance(digest, str)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+        ):
+            raise _distribution_error("release_asset")
+        return size, digest[7:]
+    except (RuntimeOperationError, RuntimeCancelledError):
+        raise
+    except Exception:
+        # Do not include HTTP response bodies or transport exceptions in
+        # application-facing diagnostics; never fall back to another source.
+        _remaining(deadline, token)
+        raise _distribution_error("release_metadata") from None
+
+
+def _file_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _ordinary_file(info: os.stat_result) -> bool:
+    return (
+        stat.S_ISREG(info.st_mode)
+        and not (getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+    )
+
+
+def validate_installation_distribution(
+    manager: RuntimeManager, plan: RuntimeInstallPlan, artifact: str | os.PathLike[str],
+    release_version: str, timeout: float, cancellation: CancellationToken | None,
+) -> str:
+    _check_plan(manager, plan, release_version)
+    deadline = time.monotonic() + _timeout(timeout)
+    token = _cancellation(cancellation)
+    name = _distribution_asset()
+    path = Path(artifact)
+    if not path.is_absolute() or path.name != name:
+        raise ValueError("Select the exact platform distribution at an absolute path")
+    _remaining(deadline, token)
+    try:
+        before = path.lstat()
+        if not _ordinary_file(before) or path.resolve(strict=True) != path:
+            raise _distribution_error("distribution_path")
+    except RuntimeOperationError:
+        raise
+    except (OSError, RuntimeError):
+        raise _distribution_error("distribution_path") from None
+    size, expected = _official_asset(release_version, name, deadline, token)
+    if before.st_size != size:
+        raise _distribution_error("distribution_size")
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        # Refuse a replacement FIFO rather than blocking at open on POSIX.
+        # O_NOFOLLOW where available, then check the held file and its name.
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as source:
+            opened = os.fstat(source.fileno())
+            if not _ordinary_file(opened) or _file_identity(opened) != _file_identity(before):
+                raise _distribution_error("distribution_changed")
+            while total < size:
+                _remaining(deadline, token)
+                block = source.read(min(1024 * 1024, size - total))
+                if not block:
+                    raise _distribution_error("distribution_size")
+                total += len(block)
+                digest.update(block)
+            if source.read(1):
+                raise _distribution_error("distribution_size")
+            if (
+                _file_identity(os.fstat(source.fileno())) != _file_identity(before)
+                or _file_identity(path.lstat()) != _file_identity(before)
+                or path.resolve(strict=True) != path
+            ):
+                raise _distribution_error("distribution_changed")
+    except RuntimeOperationError:
+        raise
+    except (OSError, RuntimeError):
+        raise _distribution_error("distribution_path") from None
+    _remaining(deadline, token)
+    if digest.hexdigest() != expected:
+        raise _distribution_error("distribution_digest")
+    return expected
+
+
+def resume_installation(
+    manager: RuntimeManager, plan: RuntimeInstallPlan, expected_executable: str,
+    release_version: str, user_step_completed: bool, timeout: float,
+) -> RuntimeInstallation:
+    _check_plan(manager, plan, release_version)
+    if user_step_completed is not True:
+        raise ValueError("Confirm completion of the user-mediated OS step explicitly")
+    result = verify_installation(manager, expected_executable, timeout)
+    if result.status == "verified" and result.client_version != release_version:
+        return _result(
+            manager, "unknown", executable=result.executable, failure=RuntimeFailure(
+                "installation_version_changed",
+                "The observed CLI version does not match the selected release.",
+                "Inspect the installation before explicitly resuming again.",
+            ),
+        )
+    return result
