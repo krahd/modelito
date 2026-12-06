@@ -37,24 +37,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e '.[dev]'
 
-      - name: Run Ollama integration tests
-        env:
-          # Ensure installers that check env flags are disabled by default
-          ALLOW_OLLAMA_INSTALL: '0'
-          RUN_OLLAMA_INTEGRATION: '1'
-          # Set the OLLAMA_MODEL repository variable to an installed chat model.
-          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
-        run: |
-          pytest tests/integration/test_integration_ollama_stream.py -q
-
-      - name: Accept the strict typed candidate against the existing local model
+      - name: Accept typed and legacy inference against the same existing local model
         env:
           OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
           OLLAMA_ACCEPTANCE_ENDPOINT: ${{ vars.OLLAMA_ACCEPTANCE_ENDPOINT }}
           OLLAMA_ACCEPTANCE_DIGEST: ${{ vars.OLLAMA_ACCEPTANCE_DIGEST }}
         run: |
           test -n "$OLLAMA_MODEL" || { echo "Set OLLAMA_MODEL to an installed local model."; exit 1; }
-          acceptance_args=(--endpoint "${OLLAMA_ACCEPTANCE_ENDPOINT:-http://127.0.0.1:11434}" --model "$OLLAMA_MODEL" --allow-inference --output-json "$RUNNER_TEMP/native-ollama-acceptance.json")
+          acceptance_args=(--endpoint "${OLLAMA_ACCEPTANCE_ENDPOINT:-http://127.0.0.1:11434}" --model "$OLLAMA_MODEL" --allow-inference --check-legacy --output-json "$RUNNER_TEMP/native-ollama-acceptance.json")
           if [ -n "$OLLAMA_ACCEPTANCE_DIGEST" ]; then
             acceptance_args+=(--expected-digest "$OLLAMA_ACCEPTANCE_DIGEST")
           fi

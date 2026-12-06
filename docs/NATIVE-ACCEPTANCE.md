@@ -12,7 +12,16 @@ with an explicit port; the default is `http://127.0.0.1:11434`.
 `OLLAMA_ACCEPTANCE_DIGEST` optionally binds the run to the exact expected model
 manifest digest. No installer, download, upgrade, process start/stop, unload or
 delete runs. The selected model is explicitly warmed with the runtime facade's
-documented 30-minute keep-alive, followed by five bounded generation calls.
+documented 30-minute keep-alive, followed by five bounded typed generation calls. The
+workflow also sets `--check-legacy`, which adds two legacy strict HTTP
+calls at the same validated numeric loopback endpoint and selected model.
+Inventory identity is checked before each legacy call and after streaming;
+a changed or remote model fails instead of generating against it. The older
+standalone integration smoke is not run separately by this workflow, so it
+cannot select a different endpoint from ambient `OLLAMA_HOST`/`OLLAMA_PORT`.
+All requests in the acceptance process are fenced to that exact origin: ambient
+proxies and redirects are disabled, including for legacy inference. This scoped
+transport boundary does not change ordinary library behaviour.
 Known remote/cloud inventory aliases are refused before preparation or inference.
 
 The same repository-native entry point is available in an authorised existing
@@ -44,7 +53,8 @@ and client closure after a real provisional event. It verifies exact answer and
 separate exposed reasoning against each call's captured native frames, terminal
 completion, usage fidelity and streamed assembly. Capture is transient: generated
 text, raw frames and provider exception messages are not written to the report.
-Reasoning absence is recorded honestly; a non-reasoning model cannot establish
+Optional legacy smoke evidence records only whether nonempty sync and streamed
+answers were observed. Reasoning absence is recorded honestly; a non-reasoning model cannot establish
 empirical acceptance of returned reasoning.
 
 Closure records that no verified response was published and that local closure

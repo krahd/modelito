@@ -1,6 +1,7 @@
 """Private HTTP transport with a wall-clock deadline, including partial reads."""
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 import errno
 import http.client
@@ -14,6 +15,7 @@ import ssl
 import threading
 import time
 from typing import Any, Callable
+from urllib.parse import urlsplit
 from urllib.request import (
     HTTPHandler,
     HTTPRedirectHandler,
@@ -29,6 +31,22 @@ _PROXIES = getproxies()
 # Share an immutable verified context, as urllib's cached default opener does.
 _TLS_CONTEXT = ssl.create_default_context()
 _TLS_CONTEXT.set_alpn_protocols(["http/1.1"])
+
+# An explicit, context-local acceptance boundary, not a change to legacy defaults.
+_DIRECT_ORIGIN: ContextVar[tuple[str, str | None, int | None] | None] = ContextVar(
+    "modelito_direct_origin", default=None,
+)
+
+
+@contextmanager
+def _direct_origin(endpoint: str):
+    """Fence this synchronous acceptance run to its prevalidated local origin."""
+    parsed = urlsplit(endpoint)
+    token = _DIRECT_ORIGIN.set((parsed.scheme, parsed.hostname, parsed.port))
+    try:
+        yield
+    finally:
+        _DIRECT_ORIGIN.reset(token)
 
 
 class HTTPCallCancelled(InterruptedError):
@@ -200,6 +218,13 @@ def urlopen(
     require a complete chunk trailer terminator. Default HTTP behaviour is
     unchanged.
     """
+    direct_origin = _DIRECT_ORIGIN.get()
+    if direct_origin is not None:
+        target = urlsplit(url if isinstance(url, str) else url.full_url)
+        if (target.scheme, target.hostname, target.port) != direct_origin:
+            raise ValueError("Request outside the accepted direct origin")
+        use_proxies = False
+        follow_redirects = False
     if resolved_addresses is not None and (
         not isinstance(resolved_addresses, _ResolvedAddresses)
         or use_proxies is not False
