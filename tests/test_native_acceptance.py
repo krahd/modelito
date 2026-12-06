@@ -22,7 +22,7 @@ spec.loader.exec_module(native)
 @pytest.fixture
 def peer(monkeypatch):
     monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
-    state = {"requests": [], "remote": False, "incomplete": False}
+    state = {"requests": [], "remote": False, "incomplete": False, "remote_after_typed": False}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -43,7 +43,9 @@ def peer(monkeypatch):
                 value = {"version": "acceptance-fixture"}
             elif self.path == "/api/tags":
                 model = {"name": "tiny:latest", "digest": "fixture-digest", "size": 10}
-                if state["remote"]:
+                if state["remote"] or (state["remote_after_typed"] and sum(
+                    body is not None for _, body in state["requests"]
+                ) >= 6):
                     model.update(remote_model="cloud-model", remote_host="https://example.invalid")
                 value = {"models": [model]}
             else:
@@ -157,3 +159,23 @@ def test_content_bearing_errors_are_not_written(tmp_path, peer, monkeypatch):
     code, report, text = invoke(tmp_path, peer, "--allow-inference")
     assert code == 1 and report["exception_type"] == "RuntimeError"
     assert "private-provider-content" not in text
+
+
+def test_legacy_smoke_uses_the_preflighted_endpoint(tmp_path, peer):
+    code, report, text = invoke(tmp_path, peer, "--allow-inference", "--check-legacy")
+    assert code == 0
+    assert report["legacy"] == {"sync_answer_observed": True, "stream_answer_observed": True}
+    posts = [(path, body) for path, body in peer["requests"] if body is not None]
+    assert len(posts) == 8
+    assert [path for path, _ in posts[-2:]] == ["/api/chat", "/api/chat"]
+    assert [body["stream"] for _, body in posts[-2:]] == [False, True]
+    assert all(body["model"] == "tiny:latest" for _, body in posts[-2:])
+    assert "private-sentinel" not in text
+
+
+def test_legacy_smoke_refuses_changed_inventory_before_legacy_generation(tmp_path, peer):
+    peer["remote_after_typed"] = True
+    code, report, _ = invoke(tmp_path, peer, "--allow-inference", "--check-legacy")
+    assert code == 1 and report["failure_code"] == "legacy_inventory_changed"
+    assert "legacy" not in report
+    assert sum(body is not None for _, body in peer["requests"]) == 6
