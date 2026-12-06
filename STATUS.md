@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-06 03:55
+Last updated: 2026-12-06 05:08
 
 ## Project purpose
 
@@ -87,8 +87,12 @@ Separate source review also found that legacy transport permits redirects and
 both inference paths can use ambient proxies. A scoped direct-origin transport
 fence now refuses both during acceptance, without changing normal library defaults;
 real-loopback regressions exercise both legacy redirects, typed redirects, hostile
-proxy configuration and scope restoration. Exact candidate CI remains pending. No real native acceptance or public
-release is claimed.
+proxy configuration and scope restoration. PR #69 is merged; all main checks passed at `f1daa43e…`.
+The next acceptance-runner candidate separately observes the prepared model
+in running inventory, checks its reported digest where available, and
+rechecks runtime version and installed inventory between generation calls.
+Fixture and exact-head CI verification remain pending for this follow-up.
+No real native acceptance or public release is claimed.
 
 The migration is additive until verified replacements are activated and the
 superseded implementations are removed from BatLLM. Its ordinary download A4
@@ -654,4 +658,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-06 03:55
+Last updated: 2026-12-06 05:08

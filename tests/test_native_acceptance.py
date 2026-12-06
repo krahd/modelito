@@ -22,8 +22,8 @@ spec.loader.exec_module(native)
 @pytest.fixture
 def peer(monkeypatch):
     monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
-    state = {"requests": [], "remote": False, "incomplete": False, "remote_after_typed": False,
-             "redirect_post": None}
+    state = {"requests": [], "remote": False, "incomplete": False, "remote_after_posts": None,
+             "version_change_after_posts": None, "running": "matching", "redirect_post": None}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -40,15 +40,23 @@ def peer(monkeypatch):
 
         def do_GET(self):
             state["requests"].append((self.path, None))
+            posts = sum(body is not None for _, body in state["requests"])
             if self.path == "/api/version":
-                value = {"version": "acceptance-fixture"}
+                changed = state["version_change_after_posts"]
+                value = {"version": "changed" if changed is not None and posts >= changed else "acceptance-fixture"}
             elif self.path == "/api/tags":
                 model = {"name": "tiny:latest", "digest": "fixture-digest", "size": 10}
-                if state["remote"] or (state["remote_after_typed"] and sum(
-                    body is not None for _, body in state["requests"]
-                ) >= 6):
+                changed = state["remote_after_posts"]
+                if state["remote"] or (changed is not None and posts >= changed):
                     model.update(remote_model="cloud-model", remote_host="https://example.invalid")
                 value = {"models": [model]}
+            elif self.path == "/api/ps":
+                model = {"name": "tiny:latest", "digest": "fixture-digest", "size": 10, "size_vram": 0}
+                if state["running"] == "wrong_digest":
+                    model["digest"] = "other"
+                if state["running"] == "remote":
+                    model.update(remote_model="cloud-model", remote_host="https://example.invalid")
+                value = {"models": [] if state["running"] == "absent" else [model]}
             else:
                 raise AssertionError(self.path)
             self.send(json.dumps(value).encode())
@@ -105,6 +113,8 @@ def test_real_transport_runner_checks_both_routes_and_redacts_content(tmp_path, 
     assert all(item["tokens_out"] == 9 for item in report["inference"].values())
     assert report["client_close"]["server_cancellation"] == "unknown"
     assert report["model_store_basis"] == "not_supplied"
+    assert report["running_inventory_after_prepare"]["digest_match"] is True
+    assert report["running_inventory_after_prepare"]["model"]["size_vram_bytes"] == 0
     assert "private-sentinel" not in text
     requests = peer["requests"]
     assert [path for path, body in requests if body is not None] == [
@@ -180,12 +190,35 @@ def test_legacy_smoke_uses_the_preflighted_endpoint(tmp_path, peer):
     assert "private-sentinel" not in text
 
 
-def test_legacy_smoke_refuses_changed_inventory_before_legacy_generation(tmp_path, peer):
-    peer["remote_after_typed"] = True
+@pytest.mark.parametrize("posts,expected", [(1, "typed_inventory_changed"), (2, "typed_inventory_changed"),
+                                           (4, "typed_inventory_changed"), (6, "typed_inventory_changed"),
+                                           (7, "legacy_inventory_changed"), (8, "legacy_inventory_changed")])
+def test_changed_inventory_stops_before_next_generation(tmp_path, peer, posts, expected):
+    peer["remote_after_posts"] = posts
     code, report, _ = invoke(tmp_path, peer, "--allow-inference", "--check-legacy")
-    assert code == 1 and report["failure_code"] == "legacy_inventory_changed"
+    assert code == 1 and report["failure_code"] == expected
     assert "legacy" not in report
-    assert sum(body is not None for _, body in peer["requests"]) == 6
+    assert sum(body is not None for _, body in peer["requests"]) == posts
+
+
+def test_changed_runtime_version_stops_before_next_generation(tmp_path, peer):
+    peer["version_change_after_posts"] = 2
+    code, report, _ = invoke(tmp_path, peer, "--allow-inference")
+    assert code == 1 and report["failure_code"] == "typed_inventory_changed"
+    assert sum(body is not None for _, body in peer["requests"]) == 2
+
+
+@pytest.mark.parametrize("running,expected", [
+    ("absent", "prepared_model_not_uniquely_running"),
+    ("wrong_digest", "running_digest_changed"),
+    ("remote", "running_remote_model"),
+])
+def test_warmup_without_matching_running_inventory_fails(tmp_path, peer, running, expected):
+    peer["running"] = running
+    code, report, _ = invoke(tmp_path, peer, "--allow-inference")
+    assert code == 1 and report["failure_code"] == expected
+    assert "inference" not in report
+    assert sum(body is not None for _, body in peer["requests"]) == 1
 
 
 @pytest.mark.parametrize("post", [2, 7, 8])

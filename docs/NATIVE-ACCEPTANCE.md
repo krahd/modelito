@@ -15,8 +15,12 @@ delete runs. The selected model is explicitly warmed with the runtime facade's
 documented 30-minute keep-alive, followed by five bounded typed generation calls. The
 workflow also sets `--check-legacy`, which adds two legacy strict HTTP
 calls at the same validated numeric loopback endpoint and selected model.
-Inventory identity is checked before each legacy call and after streaming;
-a changed or remote model fails instead of generating against it. The older
+After preparation, a separate read-only running-model snapshot must identify
+the selected local model, with its installed digest matched where reported.
+Runtime version and installed inventory are rechecked after preparation and
+each typed or legacy generation/closure, before another generation can occur.
+A changed runtime or remote model fails the run. These observations do not
+provide atomic model identity or authenticate the service. The older
 standalone integration smoke is not run separately by this workflow, so it
 cannot select a different endpoint from ambient `OLLAMA_HOST`/`OLLAMA_PORT`.
 All requests in the acceptance process are fenced to that exact origin: ambient
@@ -48,7 +52,7 @@ does not assume deterministic wording or equal samples across independent calls.
 
 The JSON records the imported Modelito version and a digest of its actual Python
 source, platform/Python identity, reported runtime version, installed model
-identity/digest, preparation, four chat/generate synchronous/streamed outcomes,
+identity/digest, preparation, the running-model observation, four chat/generate synchronous/streamed outcomes,
 and client closure after a real provisional event. It verifies exact answer and
 separate exposed reasoning against each call's captured native frames, terminal
 completion, usage fidelity and streamed assembly. Capture is transient: generated
