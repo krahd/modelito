@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 import modelito
 from modelito import ChatOptions, Client
 from modelito.messages import AnswerDelta, ChatFinished, Message, ReasoningDelta
+from modelito.ollama import OllamaProvider
 from modelito.resources import probe_local_resources
 from modelito.runtime import RuntimeManager
 
@@ -176,6 +177,29 @@ def run_acceptance(args, report: dict) -> None:
             "verified_result_published": False,
             "server_cancellation": stream.server_cancellation,
         }
+    if args.check_legacy:
+        # Preserve the legacy live smoke without allowing a different endpoint
+        # or a model alias to bypass the strict acceptance preflight.
+        def verify_same_inventory() -> None:
+            current = runtime.inspect(model=args.model, timeout=args.timeout)
+            require(
+                current.failure is None and current.verified_runtime is True
+                and current.model_present is True and current.installed_model == installed,
+                "legacy_inventory_changed",
+            )
+
+        legacy = OllamaProvider(host=args.endpoint, model=args.model,
+                                timeout=args.timeout, strict=True)
+        verify_same_inventory()
+        answer = legacy.summarize(messages, settings)
+        require(isinstance(answer, str) and bool(answer.strip()), "legacy_answer_missing")
+        verify_same_inventory()
+        parts = list(legacy.stream(messages, settings))
+        require(bool(parts) and all(isinstance(part, str) for part in parts)
+                and bool("".join(parts).strip()), "legacy_stream_missing")
+        verify_same_inventory()
+        report["legacy"] = {"sync_answer_observed": True, "stream_answer_observed": True}
+
     resources = probe_local_resources(model_store=args.model_store)
     # A caller-supplied path is an attestation, not proof of the server's store.
     report["resources"] = asdict(resources)
@@ -188,6 +212,8 @@ def main(argv=None) -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--expected-digest")
     parser.add_argument("--allow-inference", action="store_true")
+    parser.add_argument("--check-legacy", action="store_true",
+                        help="Also verify the legacy strict sync and stream paths at this exact target")
     parser.add_argument("--timeout", type=positive_seconds, default=120.0)
     parser.add_argument("--num-predict", type=positive_tokens, default=256)
     parser.add_argument("--model-store", type=Path)
