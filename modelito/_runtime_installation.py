@@ -338,7 +338,22 @@ def validate_installation_distribution(
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
         with os.fdopen(os.open(path, flags), "rb") as source:
             opened = os.fstat(source.fileno())
-            if not _ordinary_file(opened) or _file_identity(opened) != _file_identity(before):
+            # Windows path and descriptor stat may expose different timestamp
+            # representations for the same recently written file. Compare the
+            # same object identity across APIs, but preserve both independent
+            # timestamp baselines and reject subsequent changes to either.
+            path_identity = _file_identity(before)
+            opened_identity = _file_identity(opened)
+            same_object = (
+                opened_identity[:3] == path_identity[:3] if os.name == "nt"
+                else opened_identity == path_identity
+            )
+            if (
+                not _ordinary_file(opened) or not same_object
+                or (os.name == "nt" and not all(opened_identity[:2]))
+                or _file_identity(path.lstat()) != path_identity
+                or path.resolve(strict=True) != path
+            ):
                 raise _distribution_error("distribution_changed")
             while total < size:
                 _remaining(deadline, token)
@@ -350,8 +365,8 @@ def validate_installation_distribution(
             if source.read(1):
                 raise _distribution_error("distribution_size")
             if (
-                _file_identity(os.fstat(source.fileno())) != _file_identity(before)
-                or _file_identity(path.lstat()) != _file_identity(before)
+                _file_identity(os.fstat(source.fileno())) != opened_identity
+                or _file_identity(path.lstat()) != path_identity
                 or path.resolve(strict=True) != path
             ):
                 raise _distribution_error("distribution_changed")

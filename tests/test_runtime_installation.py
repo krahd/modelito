@@ -328,6 +328,55 @@ def test_distribution_rejects_unverified_evidence(manager, official_release, cha
         assert error.value.code == code
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows path/descriptor timestamp representation")
+def test_distribution_windows_distinct_stable_descriptor_timestamps(manager, official_release, monkeypatch):
+    asset, digest, _, _ = official_release
+    real_fstat = os.fstat
+
+    class ShiftedStat:
+        def __init__(self, actual):
+            self.actual = actual
+            self.st_mtime_ns = actual.st_mtime_ns + 100
+
+        def __getattr__(self, name):
+            return getattr(self.actual, name)
+
+    monkeypatch.setattr(installation.os, "fstat", lambda fd: ShiftedStat(real_fstat(fd)))
+    assert manager.validate_installation_distribution(
+        manager.plan_installation(), artifact=asset, release_version="0.40.18",
+    ) == digest
+
+
+def test_distribution_refuses_descriptor_change_after_open(manager, official_release, monkeypatch):
+    from modelito.runtime import RuntimeOperationError
+
+    asset, _, _, _ = official_release
+    real_fstat = os.fstat
+    count = 0
+
+    class ChangedStat:
+        def __init__(self, actual):
+            self.actual = actual
+            self.st_mtime_ns = actual.st_mtime_ns + 100
+
+        def __getattr__(self, name):
+            return getattr(self.actual, name)
+
+    def changed(fd):
+        nonlocal count
+        result = real_fstat(fd)
+        count += 1
+        return ChangedStat(result) if count > 1 else result
+
+    monkeypatch.setattr(installation.os, "fstat", changed)
+    with pytest.raises(RuntimeOperationError) as error:
+        manager.validate_installation_distribution(
+            manager.plan_installation(), artifact=asset, release_version="0.40.18",
+        )
+    assert error.value.code == "distribution_changed"
+    assert count >= 2
+
+
 def test_distribution_refuses_replacement_during_metadata_lookup(manager, official_release, monkeypatch):
     from modelito.runtime import RuntimeOperationError
 

@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-06 14:32
+Last updated: 2026-12-06 19:06
 
 ## Project purpose
 
@@ -99,7 +99,7 @@ verification. Neither operation downloads, executes an installer, starts a
 runtime or changes a release pin. The artifact digest is not OS signature
 verification or proof of the installed executable's provenance. Native
 installer execution, platform trust and consumer integration remain gated.
-PR #71 is integrated with all eight applicable PR and eight main-push checks passing; no new runtime dependency or provider is added. The isolated hosted Linux native acceptance candidate is separate test infrastructure, using a standard public GitHub-hosted runner and the exact official stable archive in a private disposable directory. Actual execution and review remain pending; no native acceptance is inferred from CI fixtures.
+PR #71 is integrated with all eight applicable PR and eight main-push checks passing; no new runtime dependency or provider is added. The isolated hosted Linux native acceptance candidate is separate test infrastructure, using a standard public GitHub-hosted runner and the exact official stable archive in a private disposable directory. The first hosted run verified the official archive digest but failed native CLI version verification before pull/inference; the ordinary Windows regression also failed the independent wrong-digest classification. The focused follow-up retains the exact hash and change checks while separating Windows pathname and descriptor timestamp baselines, and records bounded diagnostic classifications from the actual native CLI probe. Fresh CI and native results remain required; no native acceptance is inferred from CI fixtures.
 
 The migration is additive until verified replacements are activated and the
 superseded implementations are removed from BatLLM. Its ordinary download A4
@@ -665,4 +665,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-06 14:32
+Last updated: 2026-12-06 19:06
