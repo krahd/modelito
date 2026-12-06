@@ -241,3 +241,157 @@ def test_legacy_discovery_keeps_existing_which_first(tmp_path, monkeypatch):
     legacy = tmp_path / "ollama"
     monkeypatch.setattr(ollama_service.shutil, "which", lambda name: str(legacy))
     assert ollama_service.ollama_binary_candidates()[0] == legacy
+
+
+@pytest.fixture
+def official_release(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    import json
+    from contextlib import contextmanager
+
+    monkeypatch.setattr(installation, "_platform", lambda: "linux")
+    monkeypatch.setattr(installation.platform, "machine", lambda: "x86_64")
+    asset = tmp_path.resolve() / "ollama-linux-amd64.tar.zst"
+    asset.write_bytes(b"synthetic distribution, never execute")
+    digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+    metadata = {
+        "tag_name": "v0.40.18", "draft": False, "prerelease": False,
+        "assets": [{
+            "name": asset.name, "state": "uploaded", "size": asset.stat().st_size,
+            "digest": "sha256:" + digest,
+            "browser_download_url": "https://github.com/ollama/ollama/releases/download/v0.40.18/" + asset.name,
+        }],
+    }
+    requests = []
+
+    class Response(io.BytesIO):
+        status = 200
+
+    @contextmanager
+    def peer(request, **kwargs):
+        assert request.full_url == "https://api.github.com/repos/ollama/ollama/releases/tags/v0.40.18"
+        assert kwargs["follow_redirects"] is False and kwargs["use_proxies"] is False
+        requests.append(request)
+        with Response(json.dumps(metadata).encode()) as response:
+            yield response
+
+    monkeypatch.setattr(installation, "urlopen", peer)
+    return asset, digest, metadata, requests
+
+
+def test_official_distribution_hashes_staged_bytes(manager, official_release):
+    asset, digest, _, requests = official_release
+    plan = manager.plan_installation(action="update")
+    assert manager.validate_installation_distribution(plan, artifact=asset, release_version="0.40.18") == digest
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("change,code", [
+    ("wrong_tag", "release_metadata"), ("draft", "release_metadata"),
+    ("prerelease", "release_metadata"), ("duplicate", "release_asset"),
+    ("wrong_url", "release_asset"), ("missing_digest", "release_asset"),
+    ("wrong_size", "distribution_size"), ("wrong_digest", "distribution_digest"),
+    ("changed_file", "distribution_digest"),
+])
+def test_distribution_rejects_unverified_evidence(manager, official_release, change, code):
+    from modelito.runtime import RuntimeOperationError
+
+    asset, _, metadata, _ = official_release
+    entry = metadata["assets"][0]
+    if change == "wrong_tag":
+        metadata["tag_name"] = "v0.40.17"
+    elif change in ("draft", "prerelease"):
+        metadata[change] = True
+    elif change == "duplicate":
+        metadata["assets"].append(dict(entry))
+    elif change == "wrong_url":
+        entry["browser_download_url"] = "https://example.invalid/" + asset.name
+    elif change == "missing_digest":
+        entry.pop("digest")
+    elif change == "wrong_size":
+        entry["size"] += 1
+    elif change == "wrong_digest":
+        entry["digest"] = "sha256:" + "0" * 64
+    elif change == "changed_file":
+        asset.write_bytes(b"x" * entry["size"])
+    with pytest.raises(RuntimeOperationError) as error:
+        manager.validate_installation_distribution(
+            manager.plan_installation(), artifact=asset, release_version="0.40.18",
+        )
+    assert error.value.code == code
+
+
+def test_distribution_rejects_wrong_scope_before_network(manager, official_release):
+    from dataclasses import replace
+
+    asset, _, _, requests = official_release
+    plan = manager.plan_installation()
+    for changed in (replace(plan, endpoint="http://remote.invalid"), replace(plan, download_url="https://example.invalid")):
+        with pytest.raises(ValueError):
+            manager.validate_installation_distribution(changed, artifact=asset, release_version="0.40.18")
+    for version in ("latest", "../0.40.18", "v0.40.18"):
+        with pytest.raises(ValueError):
+            manager.validate_installation_distribution(plan, artifact=asset, release_version=version)
+    with pytest.raises(ValueError):
+        manager.validate_installation_distribution(plan, artifact=asset.with_name("install.sh"), release_version="0.40.18")
+    assert not requests
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX FIFO and symlink fixtures")
+def test_distribution_rejects_symlink_and_fifo_before_network(manager, official_release):
+    from modelito.runtime import RuntimeOperationError
+
+    asset, _, _, requests = official_release
+    target = asset.with_name("target")
+    asset.rename(target)
+    asset.symlink_to(target)
+    with pytest.raises(RuntimeOperationError):
+        manager.validate_installation_distribution(manager.plan_installation(), artifact=asset, release_version="0.40.18")
+    asset.unlink()
+    os.mkfifo(asset)
+    with pytest.raises(RuntimeOperationError):
+        manager.validate_installation_distribution(manager.plan_installation(), artifact=asset, release_version="0.40.18")
+    assert not requests
+
+
+@pytest.mark.parametrize("system,machine,name", [
+    ("darwin", "arm64", "Ollama.dmg"), ("darwin", "x86_64", "Ollama.dmg"),
+    ("win32", "AMD64", "OllamaSetup.exe"), ("win32", "ARM64", "OllamaSetup.exe"),
+    ("linux", "aarch64", "ollama-linux-arm64.tar.zst"),
+    ("linux", "x86_64", "ollama-linux-amd64.tar.zst"),
+])
+def test_distribution_asset_is_platform_bound(monkeypatch, system, machine, name):
+    monkeypatch.setattr(installation, "_platform", lambda: system)
+    monkeypatch.setattr(installation.platform, "machine", lambda: machine)
+    assert installation._distribution_asset() == name
+
+
+def test_resume_checks_scope_consent_and_exact_version(manager, candidate, monkeypatch):
+    from dataclasses import replace
+
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "Warning: client version is 0.40.18\n", "")
+
+    monkeypatch.setattr(installation.subprocess, "run", run)
+    plan = manager.plan_installation(action="update")
+    for changed, confirmed in ((replace(plan, application_id="other"), True), (plan, False)):
+        with pytest.raises(ValueError):
+            manager.resume_installation(
+                changed, expected_executable=candidate, release_version="0.40.18",
+                user_step_completed=confirmed,
+            )
+    assert not calls
+    wrong = manager.resume_installation(
+        plan, expected_executable=candidate, release_version="0.40.19", user_step_completed=True,
+    )
+    assert wrong.status == "unknown" and wrong.failure.code == "installation_version_changed"
+    assert wrong.client_version is None
+    right = manager.resume_installation(
+        plan, expected_executable=candidate, release_version="0.40.18", user_step_completed=True,
+    )
+    assert right.status == "verified" and right.client_version == "0.40.18"
+    assert len(calls) == 2

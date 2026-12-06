@@ -47,7 +47,48 @@ that do not identify the client are conservatively unverified.
 
 The plan's status is awaiting_user, not success. macOS may request
 permission for the CLI link; Windows normally installs per user; Linux
-system installation may need administrator privileges. Native installer
-execution, signature validation, interactive resume UI, automatic update
-support and BatLLM adoption remain separate work. Fixtures exercise the
-contract without invoking an installer or claiming native acceptance.
+system installation may need administrator privileges.
+
+### Verify an explicitly selected distribution and resume
+
+For an exact stable release, the application may explicitly validate a
+downloaded official platform asset before the user performs the OS step:
+
+```python
+plan = runtime.plan_installation(action="install")  # or "update"
+digest = runtime.validate_installation_distribution(
+    plan, artifact=absolute_local_artifact, release_version="0.40.18",
+)
+# Present digest, exact release and OS instructions. User completes the OS step.
+candidate = runtime.inspect_installation()
+if candidate.status == "candidate_found":
+    verified = runtime.resume_installation(
+        plan, expected_executable=candidate.executable,
+        release_version="0.40.18", user_step_completed=True,
+    )
+```
+
+The verifier reads the exact tag from the official Ollama GitHub release API
+using direct HTTPS without proxies, credentials or redirects. It requires a
+stable published release, a unique uploaded platform asset and its published
+SHA-256 and size. It then hashes the staged regular file without extracting
+or executing it. Supported asset names follow the official
+[release assets](https://github.com/ollama/ollama/releases/expanded_assets/v0.40.18):
+`Ollama.dmg`, `OllamaSetup.exe` and the Linux amd64/arm64
+`.tar.zst` archives. Other asset formats and accelerator-specific packages
+are outside this slice. The version above is an example, not a runtime pin.
+The operation uses a shared deadline for metadata and hashing, and checks
+cancellation between reads; arbitrary filesystem stalls cannot be interrupted.
+A digest authenticates observed bytes against the selected repository's
+HTTPS metadata, not an OS signature or the identity of subsequently executed
+bytes. The user remains responsible for the OS step and OS trust checks.
+
+Resume requires the original matching local plan, explicit user-step
+confirmation, selected executable and exact version. A mismatch never
+produces verified CLI evidence. Even a match cannot prove the user ran
+the previously checked artifact, that an update occurred, or server
+readiness. It never starts a service or repeats the installation.
+
+Native installer execution, OS signature validation, interactive resume UI
+and BatLLM adoption remain separate work. Fixtures exercise the contract
+without invoking an installer or claiming native acceptance.

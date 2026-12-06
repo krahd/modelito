@@ -879,6 +879,40 @@ class RuntimeManager:
 
         return verify_installation(self, expected_executable, timeout)
 
+    def validate_installation_distribution(
+        self, plan: RuntimeInstallPlan, *, artifact: str | PathLike[str],
+        release_version: str, timeout: float = 120.0,
+        cancellation: CancellationToken | None = None,
+    ) -> str:
+        """Verify a staged official release asset, without launching or extracting it.
+
+        Fetch the explicitly selected stable release's metadata from the official
+        Ollama GitHub repository, then check the local platform asset's size and
+        SHA-256. The returned digest is evidence of the observed bytes, not an
+        OS signature, an installed binary identity or permission to execute.
+        """
+        from ._runtime_installation import validate_installation_distribution
+
+        return validate_installation_distribution(
+            self, plan, artifact, release_version, timeout, cancellation,
+        )
+
+    def resume_installation(
+        self, plan: RuntimeInstallPlan, *, expected_executable: str,
+        release_version: str, user_step_completed: bool, timeout: float = 5.0,
+    ) -> RuntimeInstallation:
+        """Reinspect and verify an exact CLI version after the user's OS step.
+
+        The original local plan must still match; no installer or automatic
+        retry runs. A matching version is CLI evidence, not proof of which
+        installer was used, an update transaction or server readiness.
+        """
+        from ._runtime_installation import resume_installation
+
+        return resume_installation(
+            self, plan, expected_executable, release_version, user_step_completed, timeout,
+        )
+
     def inspect_ownership(
         self, *, timeout: float = 5.0,
         cancellation: CancellationToken | None = None,

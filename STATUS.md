@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-06 05:08
+Last updated: 2026-12-06 14:18
 
 ## Project purpose
 
@@ -14,8 +14,7 @@ test fallbacks.
 
 The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
 tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
-[BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Source candidates are
-implemented through PR #66, with native acceptance infrastructure under review. They have not been published or activated for
+[BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Source candidates through PR #70 are integrated, with all eight post-merge checks passed at `059779df851311e02aa1c4aa4bbf2112f47af7cb`. They have not been published or activated for
 ordinary BatLLM installations, which still pin Modelito 1.4.9.
 
 The [5 December adversarial audit](docs/audits/CONSOLIDATION-2026-12-05.md)
@@ -36,8 +35,7 @@ endpoint repairs at `883e75795b8091a0223bc6bcc25529839268add4` (20 PR and
 19 main checks passed). [#97](https://github.com/krahd/BatLLM/pull/97)
 merged POSIX owned-group installer timeout cleanup at
 `4d24ec0bfe0ef695c7ad38244fc99b605d060359` (19 PR and 18 main checks
-passed). F4 Windows descendant ownership and cleanup remain pending; staging
-is preserved when cleanup is uncertain. [#98](https://github.com/krahd/BatLLM/pull/98)
+passed). BatLLM #100 subsequently integrated native Windows installer-smoke Job Object tests; actual installer acceptance and Modelito public Windows lifecycle remain separate. [#98](https://github.com/krahd/BatLLM/pull/98)
 merged preservation of explicitly selected typed inference and capture policy
 across New Game at `58e27d5688c66507dd4de4b33535212c19f72783` (20 PR
 checks passed). The desktop process-only candidate
@@ -49,7 +47,7 @@ Published pins, native acceptance and release authorisation remain unchanged.
 | --- | --- | --- |
 | Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | Native application acceptance and public activation; typed recording remains unsupported |
 | Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | Native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
-| Installation | Read-only discovery, explicit CLI version evidence and official user-mediated setup plans; both BatLLM interfaces delegate | Real installer/signature/native first-run acceptance; planning is not installation |
+| Installation | Read-only discovery, explicit CLI version evidence, official user-mediated setup plans; candidate exact-release asset hash/size verification and exact-version user-step resume | Candidate CI, real installer execution, OS signature/native first-run acceptance and consumer adoption of the new methods; planning is not installation |
 | Windows lifecycle | Internal private NTFS/ACL/handle/receipt/lock components and disposable-child process/restart fixtures | Public lifecycle remains disabled pending its native acceptance/activation gate |
 | Resource guidance | Read-only memory/disk evidence and conservative exact-tag catalogue guidance, adopted by both BatLLM interfaces | Native resource/store/selection evidence; no compatibility or performance guarantee |
 | Hosted typed route | Explicit synchronous `openai-responses` registration, bounded transport and headless BatLLM research consent | Paid/live acceptance, desktop selection and release; legacy `openai` remains Chat Completions; no implicit hosted substitution |
@@ -91,8 +89,17 @@ proxy configuration and scope restoration. PR #69 is merged; all main checks pas
 The next acceptance-runner candidate separately observes the prepared model
 in running inventory, checks its reported digest where available, and
 rechecks runtime version and installed inventory between generation calls.
-Fixture and exact-head CI verification remain pending for this follow-up.
+PR #70 is integrated and all eight subsequent main checks passed. BatLLM #103 verified this exact Modelito revision against all three candidate consumer suites. No native/live acceptance follows from those hosted checks.
 No real native acceptance or public release is claimed.
+
+The focused installation candidate adds explicit verification of a staged
+official stable-release asset against the upstream GitHub release metadata,
+and resumption of a matching user-mediated plan with exact CLI version
+verification. Neither operation downloads, executes an installer, starts a
+runtime or changes a release pin. The artifact digest is not OS signature
+verification or proof of the installed executable's provenance. Native
+installer execution, platform trust and consumer integration remain gated.
+Full candidate CI is required; no new runtime dependency or provider is added.
 
 The migration is additive until verified replacements are activated and the
 superseded implementations are removed from BatLLM. Its ordinary download A4
@@ -658,4 +665,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-06 05:08
+Last updated: 2026-12-06 14:18
