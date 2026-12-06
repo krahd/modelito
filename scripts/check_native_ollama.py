@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 import modelito
 from modelito import ChatOptions, Client
+from modelito._http_deadline import _direct_origin
 from modelito.messages import AnswerDelta, ChatFinished, Message, ReasoningDelta
 from modelito.ollama import OllamaProvider
 from modelito.resources import probe_local_resources
@@ -238,7 +239,8 @@ def main(argv=None) -> int:
     # Never replace an earlier acceptance record or run without report access.
     with args.output_json.open("x", encoding="utf-8") as output:
         try:
-            run_acceptance(args, report)
+            with _direct_origin(args.endpoint):
+                run_acceptance(args, report)
         except AcceptanceFailure as exc:
             report["failure_code"] = str(exc)
         except Exception as exc:

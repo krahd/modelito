@@ -19,6 +19,9 @@ Inventory identity is checked before each legacy call and after streaming;
 a changed or remote model fails instead of generating against it. The older
 standalone integration smoke is not run separately by this workflow, so it
 cannot select a different endpoint from ambient `OLLAMA_HOST`/`OLLAMA_PORT`.
+All requests in the acceptance process are fenced to that exact origin: ambient
+proxies and redirects are disabled, including for legacy inference. This scoped
+transport boundary does not change ordinary library behaviour.
 Known remote/cloud inventory aliases are refused before preparation or inference.
 
 The same repository-native entry point is available in an authorised existing

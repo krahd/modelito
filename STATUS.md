@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-06 02:16
+Last updated: 2026-12-06 03:55
 
 ## Project purpose
 
@@ -82,8 +82,12 @@ these checks are not a real Ollama run. The gated workflow now folds its legacy
 strict sync/stream smoke into the same acceptance runner, after the strict
 checks and with repeated exact inventory verification; the prior separate
 legacy step could use an ambient endpoint before native preflight. Fixture
-regressions cover the same-target path and rejection of changed inventory;
-exact candidate CI remains pending. No real native acceptance or public
+regressions cover the same-target path and rejection of changed inventory.
+Separate source review also found that legacy transport permits redirects and
+both inference paths can use ambient proxies. A scoped direct-origin transport
+fence now refuses both during acceptance, without changing normal library defaults;
+real-loopback regressions exercise both legacy redirects, typed redirects, hostile
+proxy configuration and scope restoration. Exact candidate CI remains pending. No real native acceptance or public
 release is claimed.
 
 The migration is additive until verified replacements are activated and the
@@ -650,4 +654,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-06 02:16
+Last updated: 2026-12-06 03:55

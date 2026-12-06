@@ -22,7 +22,8 @@ spec.loader.exec_module(native)
 @pytest.fixture
 def peer(monkeypatch):
     monkeypatch.setattr("modelito._http_deadline._PROXIES", {})
-    state = {"requests": [], "remote": False, "incomplete": False, "remote_after_typed": False}
+    state = {"requests": [], "remote": False, "incomplete": False, "remote_after_typed": False,
+             "redirect_post": None}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -55,6 +56,12 @@ def peer(monkeypatch):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             state["requests"].append((self.path, payload))
+            if sum(body is not None for _, body in state["requests"]) == state["redirect_post"]:
+                self.send_response(302)
+                self.send_header("Location", state["endpoint"] + "/redirected")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             base = {"model": "tiny:latest", "done": True, "done_reason": "length" if state["incomplete"] else "stop"}
             if self.path == "/api/generate" and "prompt" not in payload:
                 self.send(json.dumps({**base, "done_reason": "load", "response": ""}).encode())
@@ -179,3 +186,34 @@ def test_legacy_smoke_refuses_changed_inventory_before_legacy_generation(tmp_pat
     assert code == 1 and report["failure_code"] == "legacy_inventory_changed"
     assert "legacy" not in report
     assert sum(body is not None for _, body in peer["requests"]) == 6
+
+
+@pytest.mark.parametrize("post", [2, 7, 8])
+def test_acceptance_never_follows_redirects(tmp_path, peer, post):
+    peer["redirect_post"] = post
+    code, report, _ = invoke(tmp_path, peer, "--allow-inference", "--check-legacy")
+    assert code == 1 and report["result"] == "failed"
+    assert all(path != "/redirected" for path, _ in peer["requests"])
+    assert sum(body is not None for _, body in peer["requests"]) == post
+
+
+def test_acceptance_ignores_ambient_proxy(tmp_path, peer, monkeypatch):
+    import socket
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        proxy = f"http://127.0.0.1:{reserved.getsockname()[1]}"
+        monkeypatch.setattr("modelito._http_deadline._PROXIES", {"http": proxy})
+        monkeypatch.setattr("urllib.request.proxy_bypass", lambda _host: False)
+        code, report, _ = invoke(tmp_path, peer, "--allow-inference", "--check-legacy")
+    assert code == 0 and report["result"] == "passed"
+    assert sum(body is not None for _, body in peer["requests"]) == 8
+
+
+def test_direct_origin_boundary_is_scoped(peer):
+    from modelito._http_deadline import _DIRECT_ORIGIN, _direct_origin, urlopen
+    assert _DIRECT_ORIGIN.get() is None
+    with _direct_origin(peer["endpoint"]):
+        with pytest.raises(ValueError, match="outside the accepted direct origin"):
+            with urlopen("http://127.0.0.1:1/api/version"):
+                pytest.fail("unexpected request")
+    assert _DIRECT_ORIGIN.get() is None
