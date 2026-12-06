@@ -1,0 +1,226 @@
+"""Opt-in native acceptance in a disposable standard GitHub-hosted Linux VM.
+
+No production API additions, root installation, paid inference or self-hosted
+runner access. Retain the content-free evidence in CI logs, not model files.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import signal
+import socket
+import subprocess
+import sys
+
+from modelito import ollama_service
+from modelito._http_deadline import _direct_origin
+from modelito.runtime import (
+    DownloadProgress, RuntimeCancelledError, RuntimeManager,
+)
+
+RELEASE = "0.40.18"
+ASSET = "ollama-linux-amd64.tar.zst"
+ASSET_SHA256 = "b82649006cb5b54ed1237fa2d1a26a7f939a4fd03150033759acbff7ff315adf"
+MODEL = "qwen3:0.6b"
+MODEL_DIGEST_PREFIX = "7df6b6e09427"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def new_endpoint():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        return f"http://127.0.0.1:{reserved.getsockname()[1]}"
+
+
+@contextmanager
+def owned_server(root, label, report):
+    """Track the actual existing launch helper's owned Popen solely for cleanup."""
+    runtime = RuntimeManager(
+        endpoint=new_endpoint(), application_id="hosted-native-acceptance",
+        state_dir=root / label,
+    )
+    original_spawn = ollama_service._spawn_ollama_serve
+    children = []
+
+    def capture(*args, **kwargs):
+        child = original_spawn(*args, **kwargs)
+        children.append(child)
+        return child
+
+    ollama_service._spawn_ollama_serve = capture
+    try:
+        started = runtime.start(timeout=60, cleanup_timeout=5)
+        report[label + "_start"] = started.disposition
+        if started.failure is not None:
+            report[label + "_start_failure"] = started.failure.code
+        require(started.disposition == "started" and len(children) == 1,
+                "expected_new_owned_native_runtime")
+        owned = runtime.inspect_lifecycle(timeout=10)
+        require(owned.inspection.verified_runtime is True
+                and owned.ownership.receipt_status == "matched"
+                and owned.ownership.listener_matches is True,
+                "native_ownership_unverified")
+        yield runtime, children[0]
+    finally:
+        ollama_service._spawn_ollama_serve = original_spawn
+        # Only a live direct child captured from this invocation, in the
+        # isolated session created by the existing POSIX spawn helper.
+        for child in children:
+            if child.poll() is None:
+                require(os.getpgid(child.pid) == child.pid, "unexpected_child_group")
+                os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    require(child.poll() is None and os.getpgid(child.pid) == child.pid,
+                            "owned_cleanup_uncertain")
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait(timeout=5)
+            report[label + "_owned_child_exited"] = child.poll() is not None
+
+
+def run(args, report):
+    root = args.root
+    artifact = args.artifact
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+    require(args.allow_native and os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("MODELITO_ACCEPTANCE_RUNNER") == "github-hosted"
+            and os.environ.get("GITHUB_REPOSITORY") == "krahd/modelito"
+            and sys.platform == "linux" and platform.machine() == "x86_64",
+            "explicit_standard_hosted_linux_only")
+    require(root.is_absolute() and root.parent == temp and not root.exists()
+            and artifact.is_absolute() and artifact.is_relative_to(temp)
+            and artifact.name == ASSET, "isolated_staging_required")
+    root.mkdir(mode=0o700)
+    install = root / "install"
+    store = root / "models"
+    home = root / "home"
+    scratch = root / "tmp"
+    for folder in (install, store, home, scratch):
+        folder.mkdir(mode=0o700)
+
+    # No ambient secrets, proxy configuration, external endpoint or user store
+    # reaches the Ollama child or the native runner.
+    os.environ.clear()
+    os.environ.update({
+        "HOME": str(home), "PATH": str(install / "bin") + ":/usr/bin:/bin",
+        "TMPDIR": str(scratch), "LANG": "C.UTF-8", "OLLAMA_MODELS": str(store),
+        "OLLAMA_NO_CLOUD": "1", "OLLAMA_CONTEXT_LENGTH": "2048",
+        "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
+    })
+    preflight = RuntimeManager(endpoint=new_endpoint(), application_id="hosted-native-acceptance")
+    plan = preflight.plan_installation()
+    digest = preflight.validate_installation_distribution(
+        plan, artifact=artifact, release_version=RELEASE, timeout=180,
+    )
+    require(digest == ASSET_SHA256, "pinned_release_digest_changed")
+    report["official_asset_sha256"] = digest
+    # The authenticated official archive is manually installed under a fresh
+    # private directory, without sudo or upstream installer scripts.
+    subprocess.run(
+        ["/usr/bin/tar", "--zstd", "--no-same-owner", "--no-same-permissions",
+         "-xf", str(artifact), "-C", str(install)],
+        check=True, timeout=180,
+    )
+    cli = (install / "bin" / "ollama").resolve(strict=True)
+    require(cli.is_relative_to(install), "installed_cli_outside_staging")
+    result = preflight.resume_installation(
+        plan, expected_executable=str(cli), release_version=RELEASE,
+        user_step_completed=True, timeout=15,
+    )
+    report["installation"] = {"status": result.status, "client_version": result.client_version,
+                              "failure": result.failure.code if result.failure else None}
+    require(result.status == "verified", "native_cli_unverified")
+
+    # A real cancelled pull, followed by explicit reconciliation and a new
+    # owned runtime; no automatic retry or claim of server-side cancellation.
+    with owned_server(root, "cancel", report) as (runtime, _):
+        with _direct_origin(runtime.endpoint), runtime.download(MODEL, timeout=300) as operation:
+            event = next(operation)
+            require(isinstance(event, DownloadProgress), "no_provisional_pull_event")
+            operation.cancel()
+            try:
+                next(operation)
+            except RuntimeCancelledError:
+                pass
+            else:
+                raise RuntimeError("native_pull_cancellation_not_observed")
+            require(operation.result is None, "cancelled_pull_published_completion")
+            report["pull_cancellation"] = {
+                "provisional_event": True, "result_published": False,
+                "server_cancellation": "unknown",
+            }
+        report["inventory_after_cancel"] = len(runtime.list_models(timeout=10))
+    with owned_server(root, "acceptance", report) as (runtime, child):
+        with _direct_origin(runtime.endpoint):
+            prior = runtime.list_models(timeout=10)
+            report["inventory_before_explicit_pull"] = len(prior)
+            progress_count = 0
+            with runtime.download(MODEL, timeout=420) as operation:
+                for event in operation:
+                    if isinstance(event, DownloadProgress):
+                        progress_count += 1
+                completed = operation.result
+                require(completed is not None and operation.state == "completed",
+                        "native_download_unverified")
+            model = completed.installed_model
+            require(model.digest is not None and model.remote_model is None and model.remote_host is None,
+                    "local_model_digest_unverified")
+            manifest_digest = model.digest.removeprefix("sha256:")
+            require(manifest_digest.startswith(MODEL_DIGEST_PREFIX), "selected_model_changed")
+            manifest = store / "manifests" / "registry.ollama.ai" / "library" / "qwen3" / "0.6b"
+            require(hashlib.sha256(manifest.read_bytes()).hexdigest() == manifest_digest,
+                    "serving_store_manifest_mismatch")
+            report["download"] = {"progress_events": progress_count, "installed_digest": model.digest,
+                                  "serving_store_manifest_verified": True}
+            native_report = root / "typed-native.json"
+            check = subprocess.run([
+                sys.executable, "-I", str(Path(__file__).with_name("check_native_ollama.py")),
+                "--endpoint", runtime.endpoint, "--model", MODEL,
+                "--expected-digest", model.digest, "--allow-inference", "--check-legacy",
+                "--timeout", "180", "--num-predict", "1024",
+                "--model-store", str(store), "--output-json", str(native_report),
+            ], check=False, timeout=1200)
+            report["native_inference"] = json.loads(native_report.read_text(encoding="utf-8"))
+            require(check.returncode == 0, "native_inference_acceptance_failed")
+            stopped = runtime.stop(timeout=10)
+            report["conservative_stop"] = stopped.disposition
+            require(stopped.disposition == "ownership_unknown" and child.poll() is None,
+                    "established_service_not_preserved")
+    report["result"] = "passed"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--allow-native", action="store_true")
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--artifact", type=Path, required=True)
+    args = parser.parse_args()
+    report = {
+        "schema_version": 1, "scope": "hosted_linux_isolated_native_ollama",
+        "release": RELEASE, "model": MODEL, "result": "failed",
+        "not_verified": ["system_wide_installer", "update", "OS_signature",
+                         "Windows", "macOS", "native_GUI", "paid_responses"],
+    }
+    try:
+        run(args, report)
+    except Exception as exc:
+        report["failure_type"] = type(exc).__name__
+        # Only locally defined fixed diagnostic codes may appear in CI logs.
+        if isinstance(exc, RuntimeError) and str(exc).replace("_", "").isalnum():
+            report["failure_code"] = str(exc)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["result"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
