@@ -25,7 +25,7 @@ from modelito._http_deadline import _direct_origin
 from modelito.messages import AnswerDelta, ChatFinished, Message, ReasoningDelta
 from modelito.ollama import OllamaProvider
 from modelito.resources import probe_local_resources
-from modelito.runtime import RuntimeManager
+from modelito.runtime import RuntimeManager, _canonical_model
 
 
 class AcceptanceFailure(RuntimeError):
@@ -132,8 +132,36 @@ def run_acceptance(args, report: dict) -> None:
     if args.expected_digest:
         require(installed.digest == args.expected_digest, "model_digest_changed")
     prepared = runtime.prepare(args.model, timeout=args.timeout)
-    require(prepared.installed_model == installed, "inventory_changed_during_prepare")
+    require(
+        prepared.installed_model == installed and prepared.version == observed.version,
+        "inventory_changed_during_prepare",
+    )
     report["preparation"] = "verified"
+
+    def verify_same_inventory(code: str) -> None:
+        current = runtime.inspect(model=args.model, timeout=args.timeout)
+        require(
+            current.failure is None and current.verified_runtime is True
+            and current.version == observed.version and current.model_present is True
+            and current.installed_model == installed,
+            code,
+        )
+
+    # A successful warm-up is not proof of running inventory. Observe the
+    # selected entry separately, without changing another model or its state.
+    running = [
+        entry for entry in runtime.list_running_models(timeout=args.timeout)
+        if _canonical_model(entry.name) == _canonical_model(installed.name)
+    ]
+    require(len(running) == 1, "prepared_model_not_uniquely_running")
+    loaded = running[0]
+    require(loaded.remote_model is None and loaded.remote_host is None, "running_remote_model")
+    require(installed.digest is None or loaded.digest == installed.digest, "running_digest_changed")
+    report["running_inventory_after_prepare"] = {
+        "model": asdict(loaded),
+        "digest_match": True if installed.digest is not None else None,
+    }
+    verify_same_inventory("typed_inventory_changed")
     client = Client("ollama", model=args.model, host=args.endpoint, timeout=args.timeout)
     options = ChatOptions(capture_reasoning=True, capture_raw=True)
     messages = [
@@ -150,6 +178,7 @@ def run_acceptance(args, report: dict) -> None:
         cases[route + "_sync"] = check_response(
             response, generate=generate, streamed=False, requested_model=args.model,
         )
+        verify_same_inventory("typed_inventory_changed")
         with client.stream_events(history, selected, options=options) as stream:
             events = list(stream)
             require(bool(events) and isinstance(events[-1], ChatFinished), "stream_terminal_missing")
@@ -163,6 +192,7 @@ def run_acceptance(args, report: dict) -> None:
         cases[route + "_stream"] = check_response(
             response, generate=generate, streamed=True, requested_model=args.model,
         )
+        verify_same_inventory("typed_inventory_changed")
     # Closure after a real provisional event exercises the native client path.
     # It does not establish cancellation of server-side generation.
     with client.stream_events(messages, settings, options=options) as stream:
@@ -178,27 +208,19 @@ def run_acceptance(args, report: dict) -> None:
             "verified_result_published": False,
             "server_cancellation": stream.server_cancellation,
         }
+    verify_same_inventory("typed_inventory_changed")
     if args.check_legacy:
         # Preserve the legacy live smoke without allowing a different endpoint
         # or a model alias to bypass the strict acceptance preflight.
-        def verify_same_inventory() -> None:
-            current = runtime.inspect(model=args.model, timeout=args.timeout)
-            require(
-                current.failure is None and current.verified_runtime is True
-                and current.model_present is True and current.installed_model == installed,
-                "legacy_inventory_changed",
-            )
-
         legacy = OllamaProvider(host=args.endpoint, model=args.model,
                                 timeout=args.timeout, strict=True)
-        verify_same_inventory()
         answer = legacy.summarize(messages, settings)
         require(isinstance(answer, str) and bool(answer.strip()), "legacy_answer_missing")
-        verify_same_inventory()
+        verify_same_inventory("legacy_inventory_changed")
         parts = list(legacy.stream(messages, settings))
         require(bool(parts) and all(isinstance(part, str) for part in parts)
                 and bool("".join(parts).strip()), "legacy_stream_missing")
-        verify_same_inventory()
+        verify_same_inventory("legacy_inventory_changed")
         report["legacy"] = {"sync_answer_observed": True, "stream_answer_observed": True}
 
     resources = probe_local_resources(model_store=args.model_store)
