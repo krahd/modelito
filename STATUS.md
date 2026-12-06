@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-05 19:32
+Last updated: 2026-12-06 01:20
 
 ## Project purpose
 
@@ -59,6 +59,16 @@ The [actual Disk Organiser audit](docs/audits/EXISTING-CONSUMERS-2026-12-04.md)
 verifies selected SDK calls against its pinned 1.4.3, published 1.4.9 and candidate
 source. Its existing default-dispatch and administration-target gaps remain
 consumer-owned; this is bounded compatibility evidence, not complete acceptance.
+
+The [phase 0/8 mature-adapter comparison](docs/audits/OLLAMA-SDK-COMPARISON-2026-12-06.md)
+executed 30 paired real-loopback cases against official Ollama Python SDK
+0.6.5 in isolated CI, with the published wheel digest verified. Both
+preserved valid context/settings, answer, thinking and usage. The SDK returned
+wrong-model, integer-done and nonterminal responses and transmitted an invalid
+option; Modelito rejected those cases. Retain the strict native path rather
+than introduce SDK coercion and extra dependencies. No runtime dependency or
+native/live inference was added. The exact tested harness and evidence are
+linked in the audit; source integration remains subject to ordinary CI.
 
 The migration is additive until verified replacements are activated and the
 superseded implementations are removed from BatLLM. Its ordinary download A4
@@ -624,4 +634,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-05 19:32
+Last updated: 2026-12-06 01:20
