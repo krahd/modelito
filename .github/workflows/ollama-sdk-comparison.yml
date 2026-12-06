@@ -1,0 +1,45 @@
+name: Official Ollama SDK comparison
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/compare_official_ollama_sdk.py'
+      - '.github/workflows/ollama-sdk-comparison.yml'
+      - 'modelito/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Paired real-loopback Ollama SDK comparison
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify official wheel and install isolated comparison dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/comparison"
+          PY="$RUNNER_TEMP/comparison/bin/python"
+          "$PY" -m pip download --no-deps --only-binary=:all: --index-url https://pypi.org/simple ollama==0.6.5 -d "$RUNNER_TEMP"
+          echo "0f728db8cfe36eb84e7b0cecdc320033dd6a9ccd4444fd0fdb82fd06c07fca8c  $RUNNER_TEMP/ollama-0.6.5-py3-none-any.whl" | sha256sum -c -
+          "$PY" -m pip install --index-url https://pypi.org/simple "$RUNNER_TEMP/ollama-0.6.5-py3-none-any.whl" .
+          "$PY" -m pip check
+          "$PY" -m pip freeze
+      - name: Compare same protocol fixtures and record observations
+        run: |
+          unset OLLAMA_API_KEY OLLAMA_HOST HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          "$RUNNER_TEMP/comparison/bin/python" -I scripts/compare_official_ollama_sdk.py "$RUNNER_TEMP/comparison.json"
+      - name: Preserve comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollama-sdk-comparison
+          path: ${{ runner.temp }}/comparison.json
+          if-no-files-found: error
