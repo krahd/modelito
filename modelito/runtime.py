@@ -919,6 +919,24 @@ class RuntimeManager:
             self, plan, artifact, release_version, timeout, cancellation,
         )
 
+    def handoff_installation_distribution(
+        self, plan: RuntimeInstallPlan, *, artifact: str | PathLike[str],
+        release_version: str, confirmed: bool, timeout: float = 180.0,
+        cancellation: CancellationToken | None = None,
+    ) -> RuntimeInstallPlan:
+        """Open the verified official native installer only with explicit consent.
+
+        Windows requires a valid native Authenticode signature; macOS hands the
+        verified DMG to the user's OS. This returns the same awaiting-user plan
+        and never claims installation, readiness, ownership or an update.
+        Linux archives remain manual and are not executed or unpacked.
+        """
+        from ._runtime_installation import handoff_installation_distribution
+
+        return handoff_installation_distribution(
+            self, plan, artifact, release_version, confirmed, timeout, cancellation,
+        )
+
     def resume_installation(
         self, plan: RuntimeInstallPlan, *, expected_executable: str,
         release_version: str, user_step_completed: bool, timeout: float = 5.0,
