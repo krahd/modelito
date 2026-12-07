@@ -1005,8 +1005,8 @@ def test_windows_candidate_observation_cancellation_does_not_create_state(tmp_pa
     token.cancel()
     for name in ("inspect_ownership", "inspect_lifecycle"):
         with pytest.raises(RuntimeCancelledError):
-            _candidate_observe(name, runtime, cancellation=token)
-    assert _candidate_observe("stop", runtime, cancellation=token).disposition == "cancelled"
+            getattr(runtime, name)(timeout=3, cancellation=token)
+    assert runtime.stop(timeout=3, cancellation=token).disposition == "cancelled"
     assert not runtime.state_dir.exists()
 
 
@@ -1063,10 +1063,7 @@ def test_windows_candidate_real_child_identity_and_conservative_stop(tmp_path, m
 
     monkeypatch.setattr(ollama_service, "_spawn_ollama_serve", spawn)
     try:
-        result = lifecycle._start(
-            runtime, timeout=15, cancellation=None, cleanup_timeout=3,
-            directory_context=lifecycle._windows_start_directory,
-        )
+        result = runtime.start(timeout=15, cleanup_timeout=3)
         assert result.disposition == "started", result
         assert len(children) == 1
         child = children[0]
@@ -1076,11 +1073,11 @@ def test_windows_candidate_real_child_identity_and_conservative_stop(tmp_path, m
         process = psutil.Process(child.pid)
         assert lifecycle._same(process, receipt)
         before = receipt_path(runtime).read_bytes()
-        observed = _candidate_observe("inspect_lifecycle", runtime)
+        observed = runtime.inspect_lifecycle(timeout=3)
         assert observed.inspection.verified_runtime is True
         assert observed.ownership.receipt_status == "matched"
         assert observed.ownership.listener_matches is True
-        stopped = _candidate_observe("stop", runtime)
+        stopped = runtime.stop(timeout=3)
         assert stopped.disposition == "ownership_unknown"
         assert child.poll() is None
         assert receipt_path(runtime).read_bytes() == before
@@ -1096,9 +1093,9 @@ def test_windows_candidate_real_child_identity_and_conservative_stop(tmp_path, m
 
         # A real exited process must produce stale provenance, not authority
         # to terminate another process or erase a foreign application's record.
-        stale = _candidate_observe("inspect_ownership", runtime)
+        stale = runtime.inspect_ownership(timeout=3)
         assert stale.receipt_status == "stale" and stale.process_running is False
-        assert _candidate_observe("stop", runtime).disposition == "already_stopped"
+        assert runtime.stop(timeout=3).disposition == "already_stopped"
         foreign = RuntimeManager(
             endpoint=runtime.endpoint, application_id="other-native-process-fixture",
             state_dir=runtime.state_dir,
@@ -1136,7 +1133,7 @@ def test_windows_candidate_real_child_identity_and_conservative_stop(tmp_path, m
         assert receipt_path(runtime).read_bytes() != before
         assert attached.ownership.receipt == replacement
         assert attached.ownership.receipt_status == "matched"
-        assert _candidate_observe("inspect_ownership", runtime).receipt == replacement
+        assert runtime.inspect_ownership(timeout=3).receipt == replacement
         new_body = receipt_path(runtime).read_bytes()
 
         def forbidden_lookup(_manager):
@@ -1151,8 +1148,8 @@ def test_windows_candidate_real_child_identity_and_conservative_stop(tmp_path, m
         assert foreign_attached.ownership.receipt == replacement
         assert foreign_attached.ownership.receipt_status == "foreign"
         assert len(children) == 2 and receipt_path(runtime).read_bytes() == new_body
-        assert _candidate_observe("stop", foreign).disposition == "external_left_running"
-        assert _candidate_observe("stop", runtime).disposition == "ownership_unknown"
+        assert foreign.stop(timeout=3).disposition == "external_left_running"
+        assert runtime.stop(timeout=3).disposition == "ownership_unknown"
         assert children[1].poll() is None
     finally:
         for child in children:
