@@ -607,6 +607,63 @@ def _recheck_installation_asset(
         raise _distribution_error("distribution_changed") from None
 
 
+
+def handoff_installation_distribution(
+    manager: RuntimeManager, plan: RuntimeInstallPlan,
+    artifact: str | os.PathLike[str], release_version: str,
+    confirmed: bool, timeout: float, cancellation: CancellationToken | None,
+) -> RuntimeInstallPlan:
+    """Present a fully verified installer to the user's native OS.
+
+    Windows additionally requires Authenticode before ShellExecute. macOS
+    opens a DMG via LaunchServices; Linux archives are not auto-extracted.
+    Successful handoff still means awaiting user, never installed.
+    """
+    _check_plan(manager, plan, release_version)
+    if confirmed is not True:
+        raise ValueError("Opening the OS installer requires explicit user consent")
+    deadline = time.monotonic() + _timeout(timeout)
+    token = _cancellation(cancellation)
+    system = _platform()
+    if system != "darwin" and not system.startswith("win"):
+        raise _distribution_error("interactive_install_unsupported")
+    path = Path(artifact)
+    if not path.is_absolute() or path.name != _distribution_asset():
+        raise ValueError("The official staged installer path must be absolute and exact")
+    digest = validate_installation_distribution(
+        manager, plan, path, release_version, _remaining(deadline, token), token,
+    )
+    if system.startswith("win"):
+        _verify_windows_installer_signature(path, deadline, token)
+    _recheck_installation_asset(path, digest, deadline, token)
+    _remaining(deadline, token)
+    if system.startswith("win"):
+        try:
+            os.startfile(str(path), operation="open")
+        except (OSError, AttributeError):
+            raise _distribution_error("installer_handoff_failed") from None
+    else:
+        environment = {
+            key: os.environ[key] for key in
+            ("HOME", "TMPDIR", "USER", "LOGNAME", "LANG", "LC_ALL")
+            if key in os.environ
+        }
+        try:
+            result = subprocess.run(
+                ["/usr/bin/open", str(path)], cwd=str(path.parent),
+                env=environment, stdin=subprocess.DEVNULL,
+                capture_output=True, timeout=min(_remaining(deadline, token), 15.0),
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise _distribution_error("installer_handoff_failed") from None
+        if result.returncode != 0:
+            raise _distribution_error("installer_handoff_failed")
+    # The native dialog or DMG is user-mediated. Opening it never
+    # establishes installation completion, ownership or model readiness.
+    return plan
+
+
 def resume_installation(
     manager: RuntimeManager, plan: RuntimeInstallPlan, expected_executable: str,
     release_version: str, user_step_completed: bool, timeout: float,
