@@ -1,8 +1,9 @@
 # Runtime installation evidence candidate
 
-This bounded installation slice complements the runtime lifecycle API. It
-does not execute installation scripts, package managers, elevation, browser
-launches, updates or downloads. The published legacy helpers are unchanged
+This bounded installation slice complements the runtime lifecycle API.
+Discovery and planning do not execute installation scripts, package managers,
+elevation, browser launches, updates or downloads. Explicit download and OS
+handoff are separate consent-bound operations described below. The published legacy helpers are unchanged
 apart from recognising a user-local macOS app bundle in the existing location
 enumerator. No public dependency or release changes are made.
 
@@ -197,3 +198,18 @@ permissions or runtime preferences. Actual native interactive
 installer/update, provider-distribution signatures and clean-platform
 first-run/upgrade acceptance remain release gates. The installer
 handoff is never used as an inference or service-readiness signal.
+
+### Native official-distribution acquisition acceptance
+
+The isolated Linux hosted workflow exercises the installed candidate wheel's
+public download and validation methods against the exact official v0.40.18
+amd64 archive (1,648,243,083 bytes), not a substitute curl transfer. It
+requires consent and byte-ceiling refusal, actual cancellation after receiving
+bytes with an empty staging directory, strictly increasing progress through the
+full transfer, the independently pinned SHA-256, refusal to overwrite the
+staged asset, and separate public validation before the existing native runtime
+acceptance harness. The standard public hosted runner is disposable and never
+performs system installation or accesses an existing user's model store. This
+candidate does not establish actual interactive installation, upgrade, or
+clean-machine application acceptance. Exact-head CI results must be checked
+before treating the new acquisition path as native evidence.
