@@ -222,6 +222,4 @@ def test_real_windows_system_powershell_cannot_be_ambiently_substituted(monkeypa
     powershell, root = REAL_WINDOWS_POWERSHELL()
     assert root.is_absolute()
     assert powershell.is_file()
-    assert powershell.parent.parent.parent == root / "System32" or (
-        powershell.parent.parent.parent.parent == root / "SysWOW64"
-    )
+    assert powershell.parent.parent.parent in {root / "System32", root / "SysWOW64"}
