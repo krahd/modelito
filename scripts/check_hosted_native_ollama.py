@@ -291,19 +291,39 @@ def verify_native_cli(preflight, plan, cli, mac, report):
     require(result.status == "verified", "native_cli_unverified")
 
 
+def hosted_native_scope(system, machine, expected_mac_arch):
+    """Bind the report to the explicitly selected native runner architecture."""
+    if system == "linux" and machine == "x86_64" and not expected_mac_arch:
+        return "hosted_linux_isolated_native_ollama"
+    if system == "darwin" and machine == expected_mac_arch:
+        if machine == "x86_64":
+            return "hosted_macos_intel_isolated_native_ollama"
+        if machine == "arm64":
+            return "hosted_macos_arm64_isolated_native_ollama"
+    raise AcceptanceFailure("explicit_standard_hosted_architecture_mismatch")
+
+
 def run(args, report):
     root = args.root
     artifact = args.artifact
     temp = Path(os.environ["RUNNER_TEMP"]).resolve()
     mac = sys.platform == "darwin"
-    linux = sys.platform == "linux"
     asset = MAC_ASSET if mac else ASSET
     expected_sha256 = MAC_ASSET_SHA256 if mac else ASSET_SHA256
     require(args.allow_native and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("MODELITO_ACCEPTANCE_RUNNER") == "github-hosted"
-            and os.environ.get("GITHUB_REPOSITORY") == "krahd/modelito"
-            and (linux or mac) and platform.machine() == "x86_64",
-            "explicit_standard_hosted_posix_x64_only")
+            and os.environ.get("GITHUB_REPOSITORY") == "krahd/modelito",
+            "explicit_standard_hosted_posix_only")
+    machine = platform.machine()
+    scope = hosted_native_scope(
+        sys.platform, machine, os.environ.get("MODELITO_ACCEPTANCE_MAC_ARCH"),
+    )
+    report["scope"] = scope
+    report["architecture"] = machine
+    if mac:
+        other_arch = "macOS_intel" if machine == "arm64" else "macOS_arm64"
+        report["not_verified"].remove("macOS")
+        report["not_verified"].append(other_arch)
     require(root.is_absolute() and root.parent == temp and not root.exists()
             and artifact.is_absolute() and artifact.is_relative_to(temp)
             and artifact.name == asset, "isolated_staging_required")
@@ -413,14 +433,11 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--artifact", type=Path, required=True)
     args = parser.parse_args()
-    mac = sys.platform == "darwin"
     report = {
-        "schema_version": 1, "scope": ("hosted_macos_intel" if mac else "hosted_linux")
-        + "_isolated_native_ollama",
+        "schema_version": 1, "scope": "unverified",
         "release": RELEASE, "model": MODEL, "result": "failed",
         "not_verified": ["system_wide_installer", "update", "Windows",
-                         "macOS_arm64" if mac else "macOS", "native_GUI", "paid_responses"]
-        + ["OS_signature"],
+                         "macOS", "native_GUI", "paid_responses", "OS_signature"],
     }
     try:
         run(args, report)
