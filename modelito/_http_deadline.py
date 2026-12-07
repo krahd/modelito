@@ -228,7 +228,7 @@ class _AllowlistedHTTPSRedirect(HTTPRedirectHandler):
 def urlopen(
     url, timeout=60.0, *, cancellation=None, follow_redirects=True,
     use_proxies=True, resolved_addresses=None, on_connection=None,
-    strict_ndjson=False, allowed_redirect_hosts: frozenset[str] | None = None,
+    strict_ndjson=False, allowed_redirect_hosts=None,
 ):
     """Open one request with a total deadline and optional cancellation.
 
