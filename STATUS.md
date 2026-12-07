@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 13:53
+Last updated: 2026-12-07 14:22
 
 ## Project purpose
 
@@ -11,6 +11,21 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+**Installer handoff security candidate (#85):** native local NTFS handles
+pin ancestors and the read-only-sharing file across exact digest and
+Authenticode. Native sharing tests passed (1,133 tests) and real guarded
+official Authenticode passed. Direct volume-GUID and global-device image
+creation each failed WinError 87 on hosted Windows. The revised candidate
+creates one suspended child using the explicit DOS application name and
+requires exact OS-reported native image identity before resuming; a rejected
+or cancelled child is terminated only through its own creation handle and
+exit is verified. No shell, automatic elevation, fallback or retry.
+The real signed asset is never executed in CI; a benign fixed native command
+tests rejection/cleanup and successful resume. Exact-head checks are required.
+macOS unbound asynchronous handoff fails closed; verified download, manual
+user step and exact CLI resume remain available. Actual installer/upgrade,
+safe macOS automatic handoff, and public release remain unverified.
 
 The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
 tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
@@ -754,4 +769,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 13:53
+Last updated: 2026-12-07 14:12

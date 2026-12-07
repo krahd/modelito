@@ -171,26 +171,36 @@ assert pending.status == "awaiting_user"
 # executable path and verify the exact installed client version.
 ```
 
-A Windows handoff first revalidates the official release metadata, exact
-staged bytes and SHA-256, requires a native Authenticode status of
-`Valid` from the system PowerShell in a fixed command without inherited
-API keys or proxies, then rechecks the exact staged bytes before a native system
-PowerShell Start-Process handoff in a scrubbed environment. The OS may display
-SmartScreen, installer
-consent or other dialogs. Successful ShellExecute is **not** successful
-installation. Failure to establish native signature trust blocks the
-handoff; no signature bypass, alternate installer, remote target or
-automatic retry is attempted.
+A Windows handoff first validates official release metadata and the exact
+staged SHA-256. It then opens the file through the existing native local NTFS
+namespace traversal, retaining all ancestor handles without delete sharing and
+the file handle with read sharing only. It rejects reparse traversal, hard
+links, competing write handles and unsupported volumes. The native volume-GUID
+path is hashed, checked by system PowerShell Authenticode and hashed again.
+Direct process creation with both volume-GUID and global-device names failed
+on the hosted Windows VM (WinError 87). This candidate uses the explicit DOS
+application path only to create one suspended child, then compares the kernel's
+native image name exactly to the pinned file's native name before resuming its
+initial thread. Rejected or cancelled children are terminated only through
+the newly returned process handle and their exit must be observed. The handles
+remain held throughout. The launch environment is scrubbed of provider credentials and does not use
+an asynchronous shell or automatic elevation. If acquisition or native
+creation fails, the caller must use the official manual instructions; no
+path-based fallback or retry occurs. The process creation result is not
+installation, ownership or readiness. These guards address ordinary concurrent
+filesystem replacement, not a compromised OS or process.
 
-On macOS, the exact verified `.dmg` is handed to LaunchServices through
-the system `/usr/bin/open` command (not a shell or install script), with a
-limited environment. Mounting or presenting a DMG does not move an
-application into Applications, validate its installed code or prove that the
-user completed Gatekeeper prompts. Linux `.tar.zst` archives remain
-explicitly unsupported for automatic execution and extraction: the
-separate official manual instructions are still required. No user
-installation is initiated by this candidate in GitHub CI; synthetic
-fixtures test only contracts, not OS trust prompts or real installation.
+On macOS, LaunchServices accepts a pathname asynchronously and cannot bind
+the later-opened bytes to the verified object. Until an equivalent binding is
+demonstrated, `handoff_installation_distribution` explicitly refuses that
+operation with `installer_handoff_unbound`. Verified DMG acquisition,
+manual user-mediated installation and same-plan exact-version resume remain
+available. Linux archives likewise require the official manual instructions.
+No actual installer or elevation is invoked in CI. Native NTFS sharing tests
+attempt writes, replacement and parent rename; the disposable public Windows
+distribution job additionally verifies the real signed asset under the production
+guard and separately exercises image creation using a copied system command
+with a fixed immediate exit. None is interactive installation acceptance.
 
 This operation does not stop or replace any running Ollama service and
 does not change installed model weights, application state, file

@@ -1,11 +1,13 @@
 """Offline regressions for the separately gated Windows distribution check."""
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 from pathlib import Path
-import subprocess
 from unittest.mock import Mock
 
 import pytest
+
+from modelito._windows_private_state import WindowsDistributionGuard, WindowsPrivateStateError
 
 spec = importlib.util.spec_from_file_location(
     "hosted_windows_distribution",
@@ -56,28 +58,8 @@ def test_only_expected_staged_path(tmp_path):
         hosted.check_path(elsewhere, tmp_path)
 
 
-@pytest.mark.parametrize("code,output", [(0, "signature_valid"), (1, ""), (0, "UnknownError")])
-def test_signature_only_accepts_positive_os_result(monkeypatch, tmp_path, code, output):
-    monkeypatch.setenv("SystemRoot", str(tmp_path.resolve()))
-    monkeypatch.setenv("SECRET_FIXTURE", "not forwarded")
-    run = Mock(return_value=subprocess.CompletedProcess([], code, output, ""))
-    monkeypatch.setattr(hosted.subprocess, "run", run)
-    artifact = tmp_path / hosted.ASSET
-    if code == 0 and output == "signature_valid":
-        hosted.verify_authenticode(artifact)
-    else:
-        with pytest.raises(hosted.AcceptanceFailure):
-            hosted.verify_authenticode(artifact)
-    args, kwargs = run.call_args
-    assert args[0][0].endswith("powershell.exe")
-    assert str(artifact) not in args[0]
-    assert "Get-AuthenticodeSignature -LiteralPath" in args[0][-1]
-    assert kwargs["env"]["MODELITO_ACCEPTANCE_ARTIFACT"] == str(artifact)
-    assert "SECRET_FIXTURE" not in kwargs["env"]
-
-
-@pytest.mark.parametrize("case", ["valid", "wrong_digest", "changed_after_signature"])
-def test_signature_follows_digest_and_rechecks_bytes(monkeypatch, tmp_path, case):
+@pytest.mark.parametrize("case", ["valid", "wrong_digest", "changed_after_signature", "guard_refused"])
+def test_signature_follows_guard_and_digest(monkeypatch, tmp_path, case):
     artifact = tmp_path / hosted.ASSET
     artifact.write_bytes(b"fixture")
     digest = hashlib.sha256(b"fixture").hexdigest()
@@ -87,18 +69,38 @@ def test_signature_follows_digest_and_rechecks_bytes(monkeypatch, tmp_path, case
         "0" * 64 if case == "wrong_digest" else digest
     )
     signature = Mock()
-    if case == "changed_after_signature":
-        signature.side_effect = lambda path: path.write_bytes(b"changed")
-    monkeypatch.setattr(hosted, "verify_authenticode", signature)
+    pinned = False
+
+    @contextmanager
+    def guard(path):
+        nonlocal pinned
+        if case == "guard_refused":
+            raise hosted.AcceptanceFailure("guard_refused")
+        assert path == str(artifact)
+        pinned = True
+        try:
+            yield WindowsDistributionGuard(path, path, path)
+        finally:
+            pinned = False
+
+    def checked_signature(path, _deadline, _token):
+        assert pinned and path == artifact
+        signature(path)
+        if case == "changed_after_signature":
+            path.write_bytes(b"changed")
+
+    monkeypatch.setattr(hosted, "guard_windows_distribution", guard)
+    monkeypatch.setattr(hosted, "_verify_windows_installer_signature", checked_signature)
     report = {}
     if case == "valid":
         hosted.verify_staged(artifact, manager, report)
         assert report["windows_authenticode_valid"] is True
+        assert report["guarded_official_asset_verified"] is True
     else:
-        with pytest.raises(hosted.AcceptanceFailure):
+        with pytest.raises((hosted.AcceptanceFailure, hosted.RuntimeOperationError)):
             hosted.verify_staged(artifact, manager, report)
         assert "windows_authenticode_valid" not in report
-    if case == "wrong_digest":
+    if case in {"wrong_digest", "guard_refused"}:
         signature.assert_not_called()
     else:
         signature.assert_called_once_with(artifact)
@@ -106,3 +108,76 @@ def test_signature_follows_digest_and_rechecks_bytes(monkeypatch, tmp_path, case
         manager.plan_installation.return_value, artifact=artifact,
         release_version=hosted.RELEASE, timeout=300,
     )
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_benign_image_probe_uses_fixed_command_without_installer(monkeypatch, tmp_path, returncode):
+    system_root = tmp_path / "Windows"
+    cmd = system_root / "System32" / "cmd.exe"
+    cmd.parent.mkdir(parents=True)
+    cmd.write_bytes(b"harmless synthetic fixture")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    asset = stage / hosted.ASSET
+    asset.write_bytes(b"must not be launched")
+    monkeypatch.setattr(hosted, "_native_windows_powershell", lambda: (cmd, system_root))
+    monkeypatch.setenv("OPENAI_API_KEY", "secret-fixture")
+    observed = []
+    pinned = False
+
+    @contextmanager
+    def guard(path):
+        nonlocal pinned
+        assert Path(path).name == "modelito-native-image-probe.exe"
+        pinned = True
+        try:
+            yield WindowsDistributionGuard(path, path, path)
+        finally:
+            pinned = False
+
+    def launch(guard, **kwargs):
+        assert pinned
+        observed.append((guard, kwargs))
+        assert Path(guard.application_path).read_bytes() == cmd.read_bytes()
+        kwargs["before_resume"]()
+        if guard.native_image_path.endswith(".wrong"):
+            raise WindowsPrivateStateError("guarded_image_identity_mismatch")
+        kwargs["before_resume"]()
+        return returncode
+
+    monkeypatch.setattr(hosted, "guard_windows_distribution", guard)
+    monkeypatch.setattr(hosted, "launch_guarded_windows_image", launch)
+    report = {}
+    if returncode:
+        with pytest.raises(hosted.AcceptanceFailure, match="native_guarded_image_creation_failed"):
+            hosted.check_native_image_creation(stage, report)
+    else:
+        hosted.check_native_image_creation(stage, report)
+        assert report["guarded_benign_image_creation"] is True
+        assert not (stage / "modelito-native-image-probe.exe").exists()
+    assert len(observed) == 3
+    guard, kwargs = observed[2]
+    assert report["cancelled_suspended_image_cleaned"] is True
+    assert kwargs["arguments"] == ("/d", "/c", "exit", "/b", "0")
+    assert kwargs["wait_for_exit"] is True
+    assert "OPENAI_API_KEY" not in kwargs["environment"]
+    assert observed[0][0].native_image_path == guard.native_image_path + ".wrong"
+    assert asset.read_bytes() == b"must not be launched"
+
+
+def test_probe_only_preserves_phase_and_never_verifies_installer(monkeypatch, tmp_path):
+    from argparse import Namespace
+
+    monkeypatch.setattr(hosted, "check_scope", lambda *args: None)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    verify = Mock(side_effect=AssertionError("installer verification not requested"))
+    monkeypatch.setattr(hosted, "verify_staged", verify)
+    def probe(stage, report):
+        assert stage.is_dir() and not list(stage.iterdir())
+        report["native_probe_phase"] = "complete"
+    monkeypatch.setattr(hosted, "check_native_image_creation", probe)
+    report = {}
+    hosted.run(Namespace(allow_native=True, probe_only=True, artifact=None), report)
+    assert report["result"] == "passed"
+    assert report["native_probe_phase"] == "complete"
+    verify.assert_not_called()
