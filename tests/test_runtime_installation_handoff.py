@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import sys
 import time
 
 import pytest
 
 from modelito import _runtime_installation as installation
 from modelito.runtime import CancellationToken, RuntimeCancelledError, RuntimeManager, RuntimeOperationError
+
+REAL_WINDOWS_POWERSHELL = installation._native_windows_powershell
 
 
 @pytest.fixture(autouse=True)
@@ -211,3 +214,14 @@ def test_windows_installer_handoff_has_no_ambient_provider_keys(tmp_path, monkey
     assert "OPENAI_API_KEY" not in kwargs["env"]
 
 
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires actual Win32 system directory")
+def test_real_windows_system_powershell_cannot_be_ambiently_substituted(monkeypatch):
+    monkeypatch.setenv("SystemRoot", "C:\\malicious-not-the-system-root")
+    powershell, root = REAL_WINDOWS_POWERSHELL()
+    assert root.is_absolute()
+    assert powershell.is_file()
+    assert powershell.parent.parent.parent == root / "System32" or (
+        powershell.parent.parent.parent.parent == root / "SysWOW64"
+    )
