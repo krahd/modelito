@@ -33,8 +33,9 @@ handoff and public release remain unverified.
 
 The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
 tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
-[BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Source candidates through PR #70 are integrated, with all eight post-merge checks passed at `059779df851311e02aa1c4aa4bbf2112f47af7cb`. They have not been published or activated for
-ordinary BatLLM installations, which still pin Modelito 1.4.9.
+[BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Source implementation through PR #85 is integrated at `82130281e23c42e34e4bcc0eb674b987da2476eb`; all eight main checks passed. The replacement has not been
+published or activated for ordinary BatLLM installations, which still pin
+Modelito 1.4.9.
 
 The [5 December adversarial audit](docs/audits/CONSOLIDATION-2026-12-05.md)
 records exact revisions, passing baselines and independently reproduced gaps.
@@ -72,29 +73,20 @@ Published pins, native acceptance and release authorisation remain unchanged.
 | Hosted typed route | Explicit synchronous `openai-responses` registration, bounded transport and headless BatLLM research consent | Paid/live acceptance, desktop selection and release; legacy `openai` remains Chat Completions; no implicit hosted substitution |
 | Package verification | Wheel built from sdist, isolated no-dependency installation, metadata/capability checks and exact installed Python-source comparison; paired candidate CI | Authorised publication and exact public consumer-pin changes |
 
-The scoped Windows public-lifecycle candidate routes the existing
-`RuntimeManager.start()`, `inspect_ownership()`, `inspect_lifecycle()` and
-conservative `stop()` through the already implemented private NTFS handle
-backend. It never repairs an unsafe DACL, signals established services,
-installs a runtime or substitutes another endpoint. The real hosted Windows
-acceptance harness now invokes these public methods, with tests for direct
-process ownership, stale/foreign receipts, restart and cancelled startup.
-The candidate is not published; exact-head native Windows and normal CI,
-independent review and any genuine platform failures remain open.
-
 Windows process activation [Modelito PR #80](https://github.com/krahd/modelito/pull/80)
 is merged at `cebbdc75319b856418a02460c4650cd552c9b2c0`. Explicit public
 `RuntimeManager.start()`, `inspect_ownership()`, `inspect_lifecycle()` and
 conservative non-signalling `stop()` use the already verified Windows NTFS/ACL
 state, coordination and receipt mechanisms. Nine applicable PR checks passed,
 including the actual Windows Ollama lifecycle, restart and cancellation harness;
-the merge tree exactly matches the tested candidate. Post-merge main checks
-were still running at this checkpoint. This does not authorise termination of
-established/shared services or demonstrate end-user GUI installer acceptance.
+the merge tree exactly matches the tested candidate and all eight subsequent
+main checks passed. This does not authorise termination of established/shared
+services or demonstrate end-user GUI installer acceptance.
 
-The bounded hosted-provider acceptance candidate adds
+Merged hosted-acceptance PR #81 adds
 `scripts/check_live_openai_responses.py` and offline contract tests, using the
-existing strict `openai-responses` client. One real request would require
+existing strict `openai-responses` client. Its seven applicable PR and eight
+subsequent main checks passed. One real request would require
 separately authorised `--allow-paid`, an explicitly supplied model, an
 environment credential, a bounded output-token allowance and a new report path.
 Its report contains no generated answer, exposed reasoning, raw payload,
