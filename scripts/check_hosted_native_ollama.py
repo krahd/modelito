@@ -1,4 +1,4 @@
-"""Opt-in native acceptance in a disposable standard GitHub-hosted Linux VM.
+"""Opt-in native acceptance in a disposable standard GitHub-hosted POSIX VM.
 
 No production API additions, root installation, paid inference or self-hosted
 runner access. Retain the content-free evidence in CI logs, not model files.
@@ -29,6 +29,8 @@ from modelito.runtime import (
 RELEASE = "0.40.18"
 ASSET = "ollama-linux-amd64.tar.zst"
 ASSET_SHA256 = "b82649006cb5b54ed1237fa2d1a26a7f939a4fd03150033759acbff7ff315adf"
+MAC_ASSET = "Ollama.dmg"
+MAC_ASSET_SHA256 = "78880366c6ecc18891bf32eb6dd7d132938aaf55fa8bc9007503701ad6d7d1ed"
 MODEL = "qwen3:0.6b"
 MODEL_DIGEST_PREFIX = "7df6b6e09427"
 
@@ -196,18 +198,64 @@ def owned_server(root, label, report):
             report[label + "_owned_child_exited"] = child.poll() is not None
 
 
+def install_macos_dmg(artifact, install, root, report):
+    """Copy only the signed official app to the disposable private directory."""
+    mount = root / "mounted-dmg"
+    mount.mkdir(mode=0o700)
+    subprocess.run(
+        ["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse",
+         "-mountpoint", str(mount), str(artifact)],
+        check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        source = mount / "Ollama.app"
+        require(source.is_dir() and not source.is_symlink()
+                and source.resolve(strict=True) == source, "native_app_not_found")
+        app = install / "Ollama.app"
+        subprocess.run(
+            ["/usr/bin/ditto", str(source), str(app)],
+            check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    finally:
+        subprocess.run(
+            ["/usr/bin/hdiutil", "detach", str(mount)],
+            check=True, timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    cli = app / "Contents" / "Resources" / "ollama"
+    require(cli.is_file() and not cli.is_symlink()
+            and cli.resolve(strict=True) == cli, "installed_cli_outside_staging")
+    for target in (app, cli):
+        subprocess.run(
+            ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(target)],
+            check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    report["macos_signature_integrity"] = True
+    # Gatekeeper assessment is separate from structural signature verification.
+    assessment = subprocess.run(
+        ["/usr/sbin/spctl", "--assess", "--type", "execute", str(app)],
+        check=False, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    report["macos_gatekeeper_accepted"] = assessment.returncode == 0
+    require(assessment.returncode == 0, "native_gatekeeper_not_accepted")
+    return cli
+
+
 def run(args, report):
     root = args.root
     artifact = args.artifact
     temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+    mac = sys.platform == "darwin"
+    linux = sys.platform == "linux"
+    asset = MAC_ASSET if mac else ASSET
+    expected_sha256 = MAC_ASSET_SHA256 if mac else ASSET_SHA256
     require(args.allow_native and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("MODELITO_ACCEPTANCE_RUNNER") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == "krahd/modelito"
-            and sys.platform == "linux" and platform.machine() == "x86_64",
-            "explicit_standard_hosted_linux_only")
+            and (linux or mac) and platform.machine() == "x86_64",
+            "explicit_standard_hosted_posix_x64_only")
     require(root.is_absolute() and root.parent == temp and not root.exists()
             and artifact.is_absolute() and artifact.is_relative_to(temp)
-            and artifact.name == ASSET, "isolated_staging_required")
+            and artifact.name == asset, "isolated_staging_required")
     root.mkdir(mode=0o700)
     install = root / "install"
     store = root / "models"
@@ -219,8 +267,9 @@ def run(args, report):
     # No ambient secrets, proxy configuration, external endpoint or user store
     # reaches the Ollama child or the native runner.
     os.environ.clear()
+    cli_dir = install / ("Ollama.app/Contents/Resources" if mac else "bin")
     os.environ.update({
-        "HOME": str(home), "PATH": str(install / "bin") + ":/usr/bin:/bin",
+        "HOME": str(home), "PATH": str(cli_dir) + ":/usr/bin:/bin:/usr/sbin",
         "TMPDIR": str(scratch), "LANG": "C.UTF-8", "OLLAMA_MODELS": str(store),
         "OLLAMA_NO_CLOUD": "1", "OLLAMA_CONTEXT_LENGTH": "2048",
         "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
@@ -230,16 +279,19 @@ def run(args, report):
     digest = preflight.validate_installation_distribution(
         plan, artifact=artifact, release_version=RELEASE, timeout=180,
     )
-    require(digest == ASSET_SHA256, "pinned_release_digest_changed")
+    require(digest == expected_sha256, "pinned_release_digest_changed")
     report["official_asset_sha256"] = digest
     # The authenticated official archive is manually installed under a fresh
     # private directory, without sudo or upstream installer scripts.
-    subprocess.run(
-        ["/usr/bin/tar", "--zstd", "--no-same-owner", "--no-same-permissions",
-         "-xf", str(artifact), "-C", str(install)],
-        check=True, timeout=180,
-    )
-    cli = (install / "bin" / "ollama").resolve(strict=True)
+    if mac:
+        cli = install_macos_dmg(artifact, install, root, report)
+    else:
+        subprocess.run(
+            ["/usr/bin/tar", "--zstd", "--no-same-owner", "--no-same-permissions",
+             "-xf", str(artifact), "-C", str(install)],
+            check=True, timeout=180,
+        )
+        cli = (install / "bin" / "ollama").resolve(strict=True)
     require(cli.is_relative_to(install), "installed_cli_outside_staging")
     # Observe the *same* probe, without repeating it or accepting server
     # evidence. Keep output contents private: only counts, exit status and
@@ -340,11 +392,14 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--artifact", type=Path, required=True)
     args = parser.parse_args()
+    mac = sys.platform == "darwin"
     report = {
-        "schema_version": 1, "scope": "hosted_linux_isolated_native_ollama",
+        "schema_version": 1, "scope": ("hosted_macos_intel" if mac else "hosted_linux")
+        + "_isolated_native_ollama",
         "release": RELEASE, "model": MODEL, "result": "failed",
-        "not_verified": ["system_wide_installer", "update", "OS_signature",
-                         "Windows", "macOS", "native_GUI", "paid_responses"],
+        "not_verified": ["system_wide_installer", "update", "Windows",
+                         "macOS_arm64" if mac else "macOS", "native_GUI", "paid_responses"]
+        + ([] if mac else ["OS_signature"]),
     }
     try:
         run(args, report)
