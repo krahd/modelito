@@ -11,7 +11,8 @@ from ctypes import wintypes as W
 from dataclasses import dataclass
 import os
 import re
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
+import subprocess
 from uuid import uuid4
 
 
@@ -748,14 +749,23 @@ def open_windows_private_root(
         yield handle, evidence
 
 
+@dataclass(frozen=True)
+class WindowsDistributionGuard:
+    verification_path: str
+    application_path: str
+    native_image_path: str
+
+
 @contextmanager
-def guard_windows_distribution(path: str, *, native_image: bool = False) -> Iterator[str]:
+def guard_windows_distribution(path: str) -> Iterator[WindowsDistributionGuard]:
     """Pin a local NTFS file and its namespace through native image creation.
 
     Reuse the existing no-reparse/no-delete relative traversal. The final
     file additionally denies write sharing, including existing writers and
-    writable mappings. Return a native volume-GUID path, not a mutable drive
-    alias. No file, ACL, or process is created or modified here.
+    writable mappings. Return an immutable volume-GUID verification path and
+    native image identity, together with the original DOS application path.
+    The latter is only usable with suspended-child identity verification.
+    No file, ACL, or process is created or modified here.
     """
     drive, parts = _root_path_parts(path)
     if os.name != "nt":
@@ -801,16 +811,102 @@ def guard_windows_distribution(path: str, *, native_image: bool = False) -> Iter
                  and name.rsplit("\\", 1)[-1].casefold() == parts[-1].casefold()
                  and all(_namespace_directory(api, h) == expected
                          for h, expected in ancestors), "namespace_identity_unknown")
-        if native_image:
-            # Experimental native image path: resolve the held file through
-            # the global device namespace, never a mutable DOS drive alias.
-            device_root = volume_path(ancestors[0][0], 2)
-            device_name = volume_path(handle, 2)
-            _require(re.fullmatch(r"\\Device\\HarddiskVolume[0-9]+\\?", device_root,
-                                  re.IGNORECASE) is not None
-                     and device_name.casefold().startswith(
-                         (device_root.rstrip("\\") + "\\").casefold())
-                     and device_name.rsplit("\\", 1)[-1].casefold() == parts[-1].casefold(),
-                     "namespace_identity_unknown")
-            name = "\\\\?\\GLOBALROOT" + device_name
-        yield name
+        device_root = volume_path(ancestors[0][0], 2)
+        device_name = volume_path(handle, 2)
+        _require(re.fullmatch(r"\\Device\\HarddiskVolume[0-9]+\\?", device_root,
+                              re.IGNORECASE) is not None
+                 and device_name.startswith(device_root.rstrip("\\") + "\\")
+                 and device_name.rsplit("\\", 1)[-1].casefold() == parts[-1].casefold(),
+                 "namespace_identity_unknown")
+        yield WindowsDistributionGuard(name, path, device_name)
+
+
+class _StartupInfo(C.Structure):
+    _fields_ = [
+        ("cb", W.DWORD), ("reserved", W.LPWSTR), ("desktop", W.LPWSTR),
+        ("title", W.LPWSTR), ("x", W.DWORD), ("y", W.DWORD),
+        ("x_size", W.DWORD), ("y_size", W.DWORD),
+        ("x_count", W.DWORD), ("y_count", W.DWORD),
+        ("fill", W.DWORD), ("flags", W.DWORD), ("show", W.WORD),
+        ("reserved_size", W.WORD), ("reserved_bytes", C.c_void_p),
+        ("stdin", W.HANDLE), ("stdout", W.HANDLE), ("stderr", W.HANDLE),
+    ]
+
+
+class _ProcessInformation(C.Structure):
+    _fields_ = [("process", W.HANDLE), ("thread", W.HANDLE),
+                ("pid", W.DWORD), ("tid", W.DWORD)]
+
+
+def launch_guarded_windows_image(
+    guard: WindowsDistributionGuard, *, arguments: tuple[str, ...],
+    cwd: str, environment: dict[str, str], before_resume: Callable[[], None],
+    wait_for_exit: bool = False,
+) -> int | None:
+    """Launch one new suspended image; verify native identity before resuming.
+
+    Call only while the distribution guard is held. CreateProcess rejects
+    volume-GUID/device paths on tested Windows hosts. Use the explicit DOS
+    application name only for suspended image creation, then require the
+    OS-reported native image name to equal the pinned file's native name
+    exactly before allowing its initial thread to run. Never use a shell,
+    PATH search, elevation, inherited handles or retries. A rejected or
+    cancelled suspended child is ours alone; terminate and wait on its
+    creation handle, not a PID lookup. Successful interactive handoff never
+    waits for or manages the resumed installer. The bounded wait option is
+    solely for the disposable benign acceptance probe.
+    """
+    if os.name != "nt":
+        raise WindowsPrivateStateError("unsupported_platform")
+    kernel = getattr(C, "WinDLL")("kernel32", use_last_error=True)
+    create = _bind(kernel, "CreateProcessW", W.BOOL, W.LPCWSTR, W.LPWSTR,
+                   C.c_void_p, C.c_void_p, W.BOOL, W.DWORD, C.c_void_p,
+                   W.LPCWSTR, C.POINTER(_StartupInfo), C.POINTER(_ProcessInformation))
+    query = _bind(kernel, "QueryFullProcessImageNameW", W.BOOL, W.HANDLE,
+                  W.DWORD, W.LPWSTR, C.POINTER(W.DWORD))
+    resume = _bind(kernel, "ResumeThread", W.DWORD, W.HANDLE)
+    terminate = _bind(kernel, "TerminateProcess", W.BOOL, W.HANDLE, W.UINT)
+    wait = _bind(kernel, "WaitForSingleObject", W.DWORD, W.HANDLE, W.DWORD)
+    exit_code = _bind(kernel, "GetExitCodeProcess", W.BOOL, W.HANDLE, C.POINTER(W.DWORD))
+    close = _bind(kernel, "CloseHandle", W.BOOL, W.HANDLE)
+    startup = _StartupInfo()
+    startup.cb = C.sizeof(startup)
+    process = _ProcessInformation()
+    command = C.create_unicode_buffer(subprocess.list2cmdline(
+        [guard.application_path, *arguments]))
+    # Explicit minimal Unicode environment, no inherited provider keys.
+    env = C.create_unicode_buffer("\0".join(
+        f"{key}={value}" for key, value in sorted(
+            environment.items(), key=lambda item: item[0].casefold())) + "\0\0")
+    before_resume()
+    _require(create(guard.application_path, command, None, None, False,
+                    0x00000404, env, cwd, C.byref(startup), C.byref(process)),
+             "guarded_create_process_failed")
+    resumed = False
+    exited = False
+    try:
+        image = C.create_unicode_buffer(32768)
+        size = W.DWORD(len(image))
+        _require(query(process.process, 1, image, C.byref(size))
+                 and image.value == guard.native_image_path,
+                 "guarded_image_identity_mismatch")
+        before_resume()
+        _require(resume(process.thread) == 1, "guarded_resume_failed")
+        resumed = True
+        if wait_for_exit:
+            _require(wait(process.process, 15000) == 0, "guarded_probe_timeout")
+            exited = True
+            code = W.DWORD()
+            _require(exit_code(process.process, C.byref(code)), "guarded_probe_exit_unknown")
+            return int(code.value)
+        return None
+    finally:
+        try:
+            if not resumed or (wait_for_exit and not exited):
+                # Even if termination reports an already-exited process,
+                # require an observed signalled handle before claiming cleanup.
+                terminate(process.process, 1)
+                _require(wait(process.process, 5000) == 0, "guarded_child_cleanup_failed")
+        finally:
+            close(process.thread)
+            close(process.process)

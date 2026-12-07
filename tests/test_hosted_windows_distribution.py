@@ -3,10 +3,11 @@ from contextlib import contextmanager
 import hashlib
 import importlib.util
 from pathlib import Path
-import subprocess
 from unittest.mock import Mock
 
 import pytest
+
+from modelito._windows_private_state import WindowsDistributionGuard, WindowsPrivateStateError
 
 spec = importlib.util.spec_from_file_location(
     "hosted_windows_distribution",
@@ -78,7 +79,7 @@ def test_signature_follows_guard_and_digest(monkeypatch, tmp_path, case):
         assert path == str(artifact)
         pinned = True
         try:
-            yield path
+            yield WindowsDistributionGuard(path, path, path)
         finally:
             pinned = False
 
@@ -125,24 +126,25 @@ def test_benign_image_probe_uses_fixed_command_without_installer(monkeypatch, tm
     pinned = False
 
     @contextmanager
-    def guard(path, *, native_image=False):
+    def guard(path):
         nonlocal pinned
-        assert native_image is True
         assert Path(path).name == "modelito-native-image-probe.exe"
         pinned = True
         try:
-            yield path
+            yield WindowsDistributionGuard(path, path, path)
         finally:
             pinned = False
 
-    def run(command, **kwargs):
+    def launch(guard, **kwargs):
         assert pinned
-        observed.append((command, kwargs))
-        assert Path(command[0]).read_bytes() == cmd.read_bytes()
-        return subprocess.CompletedProcess(command, returncode)
+        observed.append((guard, kwargs))
+        assert Path(guard.application_path).read_bytes() == cmd.read_bytes()
+        if guard.native_image_path.endswith(".wrong"):
+            raise WindowsPrivateStateError("guarded_image_identity_mismatch")
+        return returncode
 
     monkeypatch.setattr(hosted, "guard_windows_distribution", guard)
-    monkeypatch.setattr(hosted.subprocess, "run", run)
+    monkeypatch.setattr(hosted, "launch_guarded_windows_image", launch)
     report = {}
     if returncode:
         with pytest.raises(hosted.AcceptanceFailure, match="native_guarded_image_creation_failed"):
@@ -151,10 +153,12 @@ def test_benign_image_probe_uses_fixed_command_without_installer(monkeypatch, tm
         hosted.check_native_image_creation(stage, report)
         assert report["guarded_benign_image_creation"] is True
         assert not (stage / "modelito-native-image-probe.exe").exists()
-    command, kwargs = observed[0]
-    assert command[1:] == ["/d", "/c", "exit", "/b", "0"]
-    assert kwargs["executable"] == command[0] and kwargs["shell"] is False
-    assert "OPENAI_API_KEY" not in kwargs["env"]
+    assert len(observed) == 2
+    guard, kwargs = observed[1]
+    assert kwargs["arguments"] == ("/d", "/c", "exit", "/b", "0")
+    assert kwargs["wait_for_exit"] is True
+    assert "OPENAI_API_KEY" not in kwargs["environment"]
+    assert observed[0][0].native_image_path == guard.native_image_path + ".wrong"
     assert asset.read_bytes() == b"must not be launched"
 
 

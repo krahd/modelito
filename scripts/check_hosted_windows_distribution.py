@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import platform
 import shutil
-import subprocess
 import sys
 import time
 
@@ -18,7 +17,10 @@ from modelito._runtime_installation import (
     _native_windows_powershell, _recheck_installation_asset,
     _verify_windows_installer_signature,
 )
-from modelito._windows_private_state import guard_windows_distribution
+from modelito._windows_private_state import (
+    WindowsPrivateStateError, guard_windows_distribution, launch_guarded_windows_image,
+)
+from dataclasses import replace
 from modelito.runtime import CancellationToken, RuntimeManager, RuntimeOperationError
 
 RELEASE = "0.40.18"
@@ -64,7 +66,7 @@ def verify_staged(artifact, manager, report):
     # Exercise the production guard, hash and Authenticode helpers on the
     # real official artifact; never call the installer launch helper.
     with guard_windows_distribution(str(artifact)) as guarded:
-        bound = Path(guarded)
+        bound = Path(guarded.verification_path)
         _recheck_installation_asset(bound, digest, deadline, token)
         _verify_windows_installer_signature(bound, deadline, token)
         _recheck_installation_asset(bound, digest, deadline, token)
@@ -92,16 +94,27 @@ def check_native_image_creation(stage, report):
     env["SystemRoot"] = str(system_root)
     env["WINDIR"] = str(system_root)
     report["native_probe_phase"] = "guard"
-    with guard_windows_distribution(str(probe), native_image=True) as guarded:
-        require(Path(guarded).read_bytes() == probe.read_bytes(), "native_image_identity_mismatch")
+    with guard_windows_distribution(str(probe)) as guarded:
+        require(Path(guarded.verification_path).read_bytes() == probe.read_bytes(),
+                "native_image_identity_mismatch")
+        report["native_probe_phase"] = "reject_mismatched_suspended_image"
+        try:
+            launch_guarded_windows_image(
+                replace(guarded, native_image_path=guarded.native_image_path + ".wrong"),
+                arguments=("/d", "/c", "exit", "/b", "0"), cwd=str(system_root),
+                environment=env, before_resume=lambda: None, wait_for_exit=True,
+            )
+        except WindowsPrivateStateError as exc:
+            require(exc.code == "guarded_image_identity_mismatch", exc.code)
+        else:
+            raise AcceptanceFailure("mismatched_image_resumed")
+        report["mismatched_suspended_image_rejected_and_cleaned"] = True
         report["native_probe_phase"] = "create_process"
-        completed = subprocess.run(
-            [guarded, "/d", "/c", "exit", "/b", "0"],
-            executable=guarded, cwd=str(system_root), env=env,
-            stdin=subprocess.DEVNULL, capture_output=True,
-            close_fds=True, shell=False, timeout=15, check=False,
+        code = launch_guarded_windows_image(
+            guarded, arguments=("/d", "/c", "exit", "/b", "0"),
+            cwd=str(system_root), environment=env, before_resume=lambda: None, wait_for_exit=True,
         )
-        require(completed.returncode == 0, "native_guarded_image_creation_failed")
+        require(code == 0, "native_guarded_image_creation_failed")
         report["guarded_benign_image_creation"] = True
     report["native_probe_phase"] = "cleanup"
     probe.unlink()
@@ -145,6 +158,8 @@ def main():
         report["failure_type"] = type(exc).__name__
         if isinstance(exc, AcceptanceFailure):
             report["failure_code"] = str(exc)
+        elif isinstance(exc, WindowsPrivateStateError):
+            report["native_failure_code"] = exc.code
         elif isinstance(exc, RuntimeOperationError):
             report["runtime_failure_code"] = exc.code
         elif isinstance(exc, OSError):

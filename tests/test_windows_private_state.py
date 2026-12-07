@@ -907,15 +907,15 @@ def test_distribution_guard_blocks_write_replace_and_parent_rename(tmp_path):
     replacement = tmp_path / "replacement.exe"
     replacement.write_bytes(b"untrusted replacement")
     with guard_windows_distribution(str(asset)) as guarded:
-        assert guarded.startswith("\\\\?\\Volume{")
-        assert Path(guarded).read_bytes() == asset.read_bytes()
+        assert guarded.verification_path.startswith("\\\\?\\Volume{")
+        assert Path(guarded.verification_path).read_bytes() == asset.read_bytes()
         with pytest.raises(OSError):
             asset.write_bytes(b"changed")
         with pytest.raises(OSError):
             replacement.replace(asset)
         with pytest.raises(OSError):
             parent.rename(tmp_path / "renamed")
-        assert Path(guarded).read_bytes() == b"original synthetic installer bytes"
+        assert Path(guarded.verification_path).read_bytes() == b"original synthetic installer bytes"
     replacement.replace(asset)
     assert asset.read_bytes() == b"untrusted replacement"
 
@@ -939,14 +939,14 @@ def test_distribution_guard_refuses_existing_writer_and_hard_link(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Requires native NTFS")
-def test_distribution_guard_global_device_name_is_same_held_file(tmp_path):
+def test_distribution_guard_native_device_identity_is_same_held_file(tmp_path):
     from pathlib import Path
     from modelito._windows_private_state import guard_windows_distribution
 
     asset = tmp_path / "probe.exe"
     asset.write_bytes(b"synthetic")
-    with guard_windows_distribution(str(asset), native_image=True) as guarded:
-        assert guarded.startswith("\\\\?\\GLOBALROOT\\Device\\HarddiskVolume")
-        assert Path(guarded).read_bytes() == b"synthetic"
+    with guard_windows_distribution(str(asset)) as guarded:
+        assert guarded.native_image_path.startswith("\\Device\\HarddiskVolume")
+        assert Path(guarded.verification_path).read_bytes() == b"synthetic"
         with pytest.raises(OSError):
             asset.write_bytes(b"replaced")

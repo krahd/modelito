@@ -13,6 +13,8 @@ import time
 
 import pytest
 
+from modelito._windows_private_state import WindowsDistributionGuard
+
 from modelito import _runtime_installation as installation
 from modelito.runtime import CancellationToken, RuntimeCancelledError, RuntimeManager, RuntimeOperationError
 
@@ -45,7 +47,7 @@ def setup(tmp_path, monkeypatch):
         assert path == str(asset) and not pinned
         pinned = True
         try:
-            yield path
+            yield WindowsDistributionGuard(path, path, path)
         finally:
             pinned = False
 
@@ -63,7 +65,7 @@ def setup(tmp_path, monkeypatch):
 
     def open_file(path, deadline, token):
         assert pinned
-        calls["open"].append(path)
+        calls["open"].append(installation.Path(path.verification_path))
 
     monkeypatch.setattr(installation, "validate_installation_distribution", validate)
     monkeypatch.setattr(installation, "_verify_windows_installer_signature", signature)
@@ -178,7 +180,7 @@ def test_changed_bytes_before_guard_are_rejected_before_signature(setup, monkeyp
     @contextmanager
     def changed(path):
         asset.write_bytes(b"replaced between validation and guard")
-        yield path
+        yield WindowsDistributionGuard(path, path, path)
 
     monkeypatch.setattr(installation, "guard_windows_distribution", changed)
     with pytest.raises(RuntimeOperationError) as error:
@@ -232,19 +234,20 @@ def test_windows_installer_handoff_has_no_ambient_provider_keys(tmp_path, monkey
     monkeypatch.setenv("OPENAI_API_KEY", "private-user-credential")
     seen = []
 
-    def fake(command, **kwargs):
-        seen.append((command, kwargs))
+    def fake(guard, **kwargs):
+        seen.append((guard, kwargs))
 
-    monkeypatch.setattr(installation.subprocess, "Popen", fake)
+    monkeypatch.setattr(installation, "launch_guarded_windows_image", fake)
+    guard = WindowsDistributionGuard(str(path), str(path), "native-test")
     installation._open_windows_installer(
-        path, time.monotonic() + 5, CancellationToken(),
+        guard, time.monotonic() + 5, CancellationToken(),
     )
-    command, kwargs = seen[0]
-    assert command == [str(path)] and kwargs["executable"] == str(path)
-    assert kwargs["shell"] is False and kwargs["close_fds"] is True
+    observed, kwargs = seen[0]
+    assert observed is guard and kwargs["arguments"] == ()
     assert kwargs["cwd"] == str(tmp_path / "trusted")
-    assert kwargs["env"]["SystemRoot"] == str(tmp_path / "trusted")
-    assert "OPENAI_API_KEY" not in kwargs["env"]
+    assert kwargs["environment"]["SystemRoot"] == str(tmp_path / "trusted")
+    assert "OPENAI_API_KEY" not in kwargs["environment"]
+    assert "wait_for_exit" not in kwargs
 
 
 def test_windows_launch_failure_does_not_retry(tmp_path, monkeypatch):
@@ -254,10 +257,11 @@ def test_windows_launch_failure_does_not_retry(tmp_path, monkeypatch):
         seen.append(args)
         raise OSError("synthetic elevation required")
 
-    monkeypatch.setattr(installation.subprocess, "Popen", fail)
+    monkeypatch.setattr(installation, "launch_guarded_windows_image", fail)
     with pytest.raises(RuntimeOperationError) as error:
         installation._open_windows_installer(
-            tmp_path / "OllamaSetup.exe", time.monotonic() + 5, CancellationToken(),
+            WindowsDistributionGuard("verified", "application", "native"),
+            time.monotonic() + 5, CancellationToken(),
         )
     assert error.value.code == "installer_handoff_failed"
     assert len(seen) == 1

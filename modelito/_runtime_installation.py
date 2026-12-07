@@ -25,7 +25,10 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 from . import ollama_service
-from ._windows_private_state import WindowsPrivateStateError, guard_windows_distribution
+from ._windows_private_state import (
+    WindowsDistributionGuard, WindowsPrivateStateError, guard_windows_distribution,
+    launch_guarded_windows_image,
+)
 from ._http_deadline import CancellationToken, urlopen
 from .runtime import (
     RuntimeCancelledError, RuntimeFailure, RuntimeInstallation, RuntimeInstallPlan,
@@ -634,7 +637,7 @@ def _recheck_installation_asset(
 
 
 
-def _open_windows_installer(path: Path, deadline: float, token: CancellationToken) -> None:
+def _open_windows_installer(guard: WindowsDistributionGuard, deadline: float, token: CancellationToken) -> None:
     """Create the image synchronously while the caller holds the file guard.
 
     Do not delegate a mutable path to an asynchronous shell/elevation broker.
@@ -651,14 +654,11 @@ def _open_windows_installer(path: Path, deadline: float, token: CancellationToke
     environment["WINDIR"] = str(system_root)
     _remaining(deadline, token)
     try:
-        # Popen on Windows returns after CreateProcess has opened the image.
-        # Never wait for, terminate, retry or infer ownership of the installer.
-        subprocess.Popen(
-            [str(path)], executable=str(path), cwd=str(system_root),
-            env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, close_fds=True, shell=False,
+        launch_guarded_windows_image(
+            guard, arguments=(), cwd=str(system_root), environment=environment,
+            before_resume=lambda: _remaining(deadline, token),
         )
-    except OSError:
+    except (OSError, WindowsPrivateStateError):
         raise _distribution_error("installer_handoff_failed") from None
 
 
@@ -696,12 +696,12 @@ def handoff_installation_distribution(
         # The original name may have changed since metadata verification.
         # Hash and sign the pinned object, not the original mutable pathname.
         with guard_windows_distribution(str(path)) as guarded:
-            bound = Path(guarded)
+            bound = Path(guarded.verification_path)
             _recheck_installation_asset(bound, digest, deadline, token)
             _verify_windows_installer_signature(bound, deadline, token)
             _recheck_installation_asset(bound, digest, deadline, token)
             _remaining(deadline, token)
-            _open_windows_installer(bound, deadline, token)
+            _open_windows_installer(guarded, deadline, token)
     except WindowsPrivateStateError:
         # No path-based fallback, no privilege or permission repair.
         raise _distribution_error("installer_handoff_unbound") from None

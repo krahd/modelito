@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 14:12
+Last updated: 2026-12-07 14:22
 
 ## Project purpose
 
@@ -12,20 +12,20 @@ test fallbacks.
 
 ## Current state
 
-**Installer handoff security candidate:** the earlier post-signature pathname
-recheck cannot prevent concurrent replacement before the OS opens the file.
-This focused candidate retains native local NTFS ancestor handles and a
-read-only-sharing installer handle across exact digest, Authenticode and
-synchronous process creation using a volume-GUID path. No shell elevation,
-permission repair or path fallback is attempted. macOS asynchronous pathname
-handoff now fails closed; verified download, manual user step and exact CLI
-resume remain available. The first candidate's native Windows suite passed 1,133 tests, including
-actual write/replace/parent-rename denial, competing-writer refusal and hard-link
-refusal. The strengthened native hosted distribution check uses the guarded
-production hash/signature path on the real official installer (never executes
-it) and proves volume-GUID image creation separately with a benign fixed native
-command. Exact-head CI and this stronger native run are required; actual
-installer/upgrade and safe macOS automatic handoff remain unverified. No public release, pin or default changes.
+**Installer handoff security candidate (#85):** native local NTFS handles
+pin ancestors and the read-only-sharing file across exact digest and
+Authenticode. Native sharing tests passed (1,133 tests) and real guarded
+official Authenticode passed. Direct volume-GUID and global-device image
+creation each failed WinError 87 on hosted Windows. The revised candidate
+creates one suspended child using the explicit DOS application name and
+requires exact OS-reported native image identity before resuming; a rejected
+or cancelled child is terminated only through its own creation handle and
+exit is verified. No shell, automatic elevation, fallback or retry.
+The real signed asset is never executed in CI; a benign fixed native command
+tests rejection/cleanup and successful resume. Exact-head checks are required.
+macOS unbound asynchronous handoff fails closed; verified download, manual
+user step and exact CLI resume remain available. Actual installer/upgrade,
+safe macOS automatic handoff, and public release remain unverified.
 
 The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
 tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
