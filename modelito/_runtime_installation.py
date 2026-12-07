@@ -579,7 +579,7 @@ def _recheck_installation_asset(
     """Bind an OS handoff to currently observed official staged bytes."""
     try:
         before = path.lstat()
-        if not _ordinary_file(before) or path.resolve(strict=True) != path:
+        if not _ordinary_file(before):
             raise _distribution_error("distribution_changed")
         digest = hashlib.sha256()
         with path.open("rb") as source:
