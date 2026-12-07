@@ -177,25 +177,13 @@ def owned_server(root, label, report, *, runtime=None):
 
     ollama_service._spawn_ollama_serve = capture
     try:
-        if os.name == "nt":
-            started = _runtime_lifecycle._start(
-                runtime, timeout=120, cancellation=None, cleanup_timeout=5,
-                directory_context=_runtime_lifecycle._windows_start_directory,
-            )
-        else:
-            started = runtime.start(timeout=60, cleanup_timeout=5)
+        started = runtime.start(timeout=120 if os.name == "nt" else 60, cleanup_timeout=5)
         report[label + "_start"] = started.disposition
         if started.failure is not None:
             report[label + "_start_failure"] = started.failure.code
         require(started.disposition == "started" and len(children) == 1,
                 "expected_new_owned_native_runtime")
-        if os.name == "nt":
-            owned = _runtime_lifecycle._inspect_lifecycle(
-                runtime, timeout=10, cancellation=None,
-                directory_context=_runtime_lifecycle._windows_observation_directory,
-            )
-        else:
-            owned = runtime.inspect_lifecycle(timeout=10)
+        owned = runtime.inspect_lifecycle(timeout=10)
         require(owned.inspection.verified_runtime is True
                 and owned.ownership.receipt_status == "matched"
                 and owned.ownership.listener_matches is True,
@@ -237,22 +225,13 @@ def verify_windows_restart(root, report):
     evidence = {}
 
     def start(target):
-        return _runtime_lifecycle._start(
-            target, timeout=120, cancellation=None, cleanup_timeout=5,
-            directory_context=_runtime_lifecycle._windows_start_directory,
-        )
+        return target.start(timeout=120, cleanup_timeout=5)
 
     def inspect(target):
-        return _runtime_lifecycle._inspect_lifecycle(
-            target, timeout=10, cancellation=None,
-            directory_context=_runtime_lifecycle._windows_observation_directory,
-        )
+        return target.inspect_lifecycle(timeout=10)
 
     def stop(target):
-        return _runtime_lifecycle._stop(
-            target, timeout=10, cancellation=None,
-            directory_context=_runtime_lifecycle._windows_observation_directory,
-        )
+        return target.stop(timeout=10)
 
     with owned_server(root, "windows_initial", report, runtime=manager) as (_, child):
         original = inspect(manager).ownership
@@ -336,9 +315,8 @@ def verify_windows_cancelled_start(root, report):
             with patch.object(ollama_service, "_spawn_ollama_serve", capture), patch.object(
                 _runtime_lifecycle, "_write_receipt", publish
             ):
-                result = _runtime_lifecycle._start(
-                    manager, timeout=120, cancellation=token, cleanup_timeout=5,
-                    directory_context=_runtime_lifecycle._windows_start_directory,
+                result = manager.start(
+                    timeout=120, cancellation=token, cleanup_timeout=5,
                 )
             require(token.cancelled and len(children) == 1,
                     "windows_start_cancel_boundary_not_reached")
@@ -347,10 +325,7 @@ def verify_windows_cancelled_start(root, report):
                     "windows_start_cancel_not_observed")
             require(result.cleanup == "stopped" and children[0].poll() is not None,
                     "windows_start_cancel_owned_child_not_stopped")
-            observed = _runtime_lifecycle._inspect_lifecycle(
-                manager, timeout=10, cancellation=None,
-                directory_context=_runtime_lifecycle._windows_observation_directory,
-            )
+            observed = manager.inspect_lifecycle(timeout=10)
             require(observed.ownership.receipt_status == "absent"
                     and observed.ownership.receipt is None,
                     "windows_start_cancel_receipt_not_retired")

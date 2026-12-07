@@ -34,6 +34,7 @@ def test_direct_lifecycle_inspection_bypasses_hostile_ambient_proxy(synthetic, t
         assert not runtime.state_dir.exists()
 
 
+@pytest.mark.skipif(lifecycle.os.name == "nt", reason="POSIX unavailable-mode simulation; Windows has native private ACL checks")
 def test_available_direct_runtime_is_distinct_from_private_state_capability(synthetic, tmp_path, monkeypatch):
     with server(active=True) as peer:
         runtime = manager(peer, tmp_path)
@@ -128,6 +129,7 @@ def test_new_read_only_method_keeps_no_http_ownership_contract(synthetic, tmp_pa
         assert not runtime.state_dir.exists()
 
 
+@pytest.mark.skipif(lifecycle.os.name == "nt", reason="POSIX unavailable-mode simulation; Windows cancellation has dedicated native coverage")
 @pytest.mark.parametrize("phase", ["target", "ownership"])
 def test_cancellation_during_failure_collection_prevents_snapshot_publication(synthetic, tmp_path, monkeypatch, phase):
     with server(active=True) as peer:
@@ -148,6 +150,7 @@ def test_cancellation_during_failure_collection_prevents_snapshot_publication(sy
         assert len(peer.requests) == (0 if phase == "target" else 1)
 
 
+@pytest.mark.skipif(lifecycle.os.name == "nt", reason="POSIX unavailable-mode simulation; Windows has dedicated native timeouts")
 def test_deadline_during_private_state_failure_preserves_protocol_and_timeout_evidence(synthetic, tmp_path, monkeypatch):
     with server(active=True) as peer:
         runtime = manager(peer, tmp_path)
