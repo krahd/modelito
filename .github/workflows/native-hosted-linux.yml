@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   native-linux:
-    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/hosted-native-ollama-linux-20261206' || github.head_ref == 'test/hosted-native-model-removal-20261207'))) }}
+    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/hosted-native-ollama-linux-20261206' || github.head_ref == 'test/hosted-native-model-removal-20261207' || github.head_ref == 'test/native-official-distribution-acquisition-20261207'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -45,13 +45,94 @@ jobs:
           "$RUNNER_TEMP/modelito-native-venv/bin/python" -m pip install psutil
           "$RUNNER_TEMP/modelito-native-venv/bin/python" -m pip check
           "$RUNNER_TEMP/modelito-native-venv/bin/python" -I scripts/check_built_package.py
-      - name: Download exact official Linux archive
+      - name: Verify real official Linux archive acquisition through Modelito
         run: |
           set -euo pipefail
           mkdir -m 700 "$RUNNER_TEMP/modelito-native-release"
-          curl --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 420 --max-filesize 1648243083 \
-            'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-linux-amd64.tar.zst' \
-            --output "$RUNNER_TEMP/modelito-native-release/ollama-linux-amd64.tar.zst"
+          "$RUNNER_TEMP/modelito-native-venv/bin/python" -I - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from modelito.runtime import CancellationToken, RuntimeCancelledError, RuntimeManager, RuntimeOperationError
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "modelito-native-release"
+          target = root / "ollama-linux-amd64.tar.zst"
+          expected_size = 1648243083
+          expected_digest = "b82649006cb5b54ed1237fa2d1a26a7f939a4fd03150033759acbff7ff315adf"
+          runtime = RuntimeManager(endpoint="http://127.0.0.1:11434", application_id="official-download-acceptance")
+          plan = runtime.plan_installation()
+          assert plan.status == "awaiting_user"
+
+          def fetch(**overrides):
+              options = dict(destination=target, release_version="0.40.18",
+                             max_bytes=expected_size, confirmed=True, timeout=420)
+              options.update(overrides)
+              return runtime.download_installation_distribution(plan, **options)
+
+          def absent():
+              assert not list(root.iterdir()), "Unexpected staged files after refusal/cancellation"
+
+          try:
+              fetch(confirmed=False)
+          except ValueError:
+              absent()
+          else:
+              raise AssertionError("Consent was not required")
+
+          try:
+              fetch(max_bytes=1)
+          except RuntimeOperationError as exc:
+              assert exc.code == "distribution_exceeds_consent", exc.code
+              absent()
+          else:
+              raise AssertionError("Official size ceiling was not enforced")
+
+          token = CancellationToken()
+          cancelled_progress = []
+
+          def cancel_after_bytes(received, total):
+              assert total == expected_size
+              cancelled_progress.append(received)
+              if received:
+                  token.cancel()
+
+          try:
+              fetch(cancellation=token, on_progress=cancel_after_bytes)
+          except RuntimeCancelledError:
+              assert cancelled_progress[0] == 0 and 0 < cancelled_progress[-1] < expected_size
+              absent()
+          else:
+              raise AssertionError("Interrupted transfer was published")
+
+          progress = []
+
+          def record(received, total):
+              assert total == expected_size
+              assert 0 <= received <= total
+              assert not progress or received > progress[-1]
+              progress.append(received)
+
+          digest = fetch(on_progress=record)
+          assert digest == expected_digest and target.stat().st_size == expected_size
+          assert progress[0] == 0 and progress[-1] == expected_size
+          assert list(root.iterdir()) == [target]
+          try:
+              fetch()
+          except RuntimeOperationError as exc:
+              assert exc.code == "distribution_exists", exc.code
+          else:
+              raise AssertionError("Existing staged asset was not preserved")
+          assert runtime.validate_installation_distribution(
+              plan, artifact=target, release_version="0.40.18", timeout=180,
+          ) == expected_digest
+          print(json.dumps(dict(
+              release="0.40.18", sha256=digest, bytes=expected_size,
+              consent_refused=True, size_ceiling_refused=True,
+              cancelled_after_bytes=cancelled_progress[-1], partial_cleanup=True,
+              progress_observations=len(progress), overwrite_refused=True,
+              independent_revalidation=True, installer_executed=False,
+          ), sort_keys=True))
+          PY
       - name: Exercise real native Ollama in a private disposable store
         env:
           MODELITO_ACCEPTANCE_RUNNER: ${{ runner.environment }}
