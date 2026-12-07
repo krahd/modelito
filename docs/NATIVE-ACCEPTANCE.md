@@ -198,3 +198,14 @@ refusal, same-app restart with new receipt and observed already-stopped status.
 The test terminates only its own captured direct children; no public shutdown
 authority or descendant cleanup is claimed. Exact-head native and ordinary CI
 remain required.
+
+
+[Native Windows restart job 146577727718](https://github.com/krahd/modelito/actions/runs/47804192847/job/146577727718)
+passed the five restart observations and captured direct-child exits. PR #78
+merged with the identical tested tree. The next Windows-only candidate uses
+real startup cancellation immediately after actual spawn and immediately after
+actual receipt publication. A passing observation requires cancellation,
+production cleanup of the captured direct child, receipt absence and a refused
+connection before the test fallback can run. This is not a descendant-cleanup
+or public shutdown-authority claim; exact-head native and ordinary CI remain
+required.
