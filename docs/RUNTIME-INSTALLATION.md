@@ -171,26 +171,28 @@ assert pending.status == "awaiting_user"
 # executable path and verify the exact installed client version.
 ```
 
-A Windows handoff first revalidates the official release metadata, exact
-staged bytes and SHA-256, requires a native Authenticode status of
-`Valid` from the system PowerShell in a fixed command without inherited
-API keys or proxies, then rechecks the exact staged bytes before a native system
-PowerShell Start-Process handoff in a scrubbed environment. The OS may display
-SmartScreen, installer
-consent or other dialogs. Successful ShellExecute is **not** successful
-installation. Failure to establish native signature trust blocks the
-handoff; no signature bypass, alternate installer, remote target or
-automatic retry is attempted.
+A Windows handoff first validates official release metadata and the exact
+staged SHA-256. It then opens the file through the existing native local NTFS
+namespace traversal, retaining all ancestor handles without delete sharing and
+the file handle with read sharing only. It rejects reparse traversal, hard
+links, competing write handles and unsupported volumes. The native volume-GUID
+path is hashed, checked by system PowerShell Authenticode, hashed again, and
+passed to synchronous native process creation while the handles remain open.
+The launch environment is scrubbed of provider credentials and does not use
+an asynchronous shell or automatic elevation. If acquisition or native
+creation fails, the caller must use the official manual instructions; no
+path-based fallback or retry occurs. The process creation result is not
+installation, ownership or readiness. These guards address ordinary concurrent
+filesystem replacement, not a compromised OS or process.
 
-On macOS, the exact verified `.dmg` is handed to LaunchServices through
-the system `/usr/bin/open` command (not a shell or install script), with a
-limited environment. Mounting or presenting a DMG does not move an
-application into Applications, validate its installed code or prove that the
-user completed Gatekeeper prompts. Linux `.tar.zst` archives remain
-explicitly unsupported for automatic execution and extraction: the
-separate official manual instructions are still required. No user
-installation is initiated by this candidate in GitHub CI; synthetic
-fixtures test only contracts, not OS trust prompts or real installation.
+On macOS, LaunchServices accepts a pathname asynchronously and cannot bind
+the later-opened bytes to the verified object. Until an equivalent binding is
+demonstrated, `handoff_installation_distribution` explicitly refuses that
+operation with `installer_handoff_unbound`. Verified DMG acquisition,
+manual user-mediated installation and same-plan exact-version resume remain
+available. Linux archives likewise require the official manual instructions.
+No actual installer or elevation is invoked in CI; synthetic tests and native
+NTFS sharing tests are not interactive installation acceptance.
 
 This operation does not stop or replace any running Ollama service and
 does not change installed model weights, application state, file

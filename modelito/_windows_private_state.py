@@ -746,3 +746,59 @@ def open_windows_private_root(
                  and all(_namespace_directory(api, h) == expected
                          for h, expected in ancestors), "namespace_identity_unknown")
         yield handle, evidence
+
+
+@contextmanager
+def guard_windows_distribution(path: str) -> Iterator[str]:
+    """Pin a local NTFS file and its namespace through native image creation.
+
+    Reuse the existing no-reparse/no-delete relative traversal. The final
+    file additionally denies write sharing, including existing writers and
+    writable mappings. Return a native volume-GUID path, not a mutable drive
+    alias. No file, ACL, or process is created or modified here.
+    """
+    drive, parts = _root_path_parts(path)
+    if os.name != "nt":
+        raise WindowsPrivateStateError("unsupported_platform")
+    api = _Win32()
+    _current_sid(api)
+    kernel = getattr(C, "WinDLL")("kernel32", use_last_error=True)
+    final_path = _bind(kernel, "GetFinalPathNameByHandleW", W.DWORD,
+                       W.HANDLE, W.LPWSTR, W.DWORD, W.DWORD)
+
+    def volume_path(handle: int) -> str:
+        buffer = C.create_unicode_buffer(32768)
+        length = final_path(handle, buffer, len(buffer), 1)
+        _require(0 < length < len(buffer), "namespace_identity_unknown")
+        return buffer.value
+
+    with ExitStack() as stack:
+        parent = _drive_root(api, drive)
+        stack.callback(_close_root_handle, api, parent)
+        root = _namespace_directory(api, parent)
+        prefix = volume_path(parent)
+        ancestors = [(parent, root)]
+        for part in parts[:-1]:
+            parent = _relative_open(api, parent, part, directory=True,
+                                    create=False, descriptor=None, access=0x001000A1)
+            stack.callback(_close_root_handle, api, parent)
+            evidence = _namespace_directory(api, parent)
+            _require(evidence.volume_serial == root.volume_serial,
+                     "namespace_identity_unknown")
+            ancestors.append((parent, evidence))
+        handle = _relative_open(api, parent, parts[-1], directory=False,
+                                create=False, descriptor=None, access=0x00100089,
+                                share=1)  # FILE_SHARE_READ only
+        stack.callback(_close_root_handle, api, handle)
+        info = _FileInfo()
+        _require(api.file_type(handle) == 1 and api.file_info(handle, C.byref(info)),
+                 "identity_unknown")
+        _require(not info.attributes & (0x0400 | 0x0010) and info.links == 1
+                 and (info.index_high or info.index_low)
+                 and int(info.volume) == root.volume_serial, "unsafe_distribution")
+        name = volume_path(handle)
+        _require(name.casefold().startswith(prefix.casefold())
+                 and name.rsplit("\\", 1)[-1].casefold() == parts[-1].casefold()
+                 and all(_namespace_directory(api, h) == expected
+                         for h, expected in ancestors), "namespace_identity_unknown")
+        yield name

@@ -893,3 +893,46 @@ def test_native_private_root_rejects_intermediate_and_final_junction(native, tmp
     finally:
         if link.exists():
             os.rmdir(link)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Requires native NTFS sharing")
+def test_distribution_guard_blocks_write_replace_and_parent_rename(tmp_path):
+    from pathlib import Path
+    from modelito._windows_private_state import guard_windows_distribution
+
+    parent = tmp_path / "installer"
+    parent.mkdir()
+    asset = parent / "OllamaSetup.exe"
+    asset.write_bytes(b"original synthetic installer bytes")
+    replacement = tmp_path / "replacement.exe"
+    replacement.write_bytes(b"untrusted replacement")
+    with guard_windows_distribution(str(asset)) as guarded:
+        assert guarded.startswith("\\\\?\\Volume{")
+        assert Path(guarded).read_bytes() == asset.read_bytes()
+        with pytest.raises(OSError):
+            asset.write_bytes(b"changed")
+        with pytest.raises(OSError):
+            replacement.replace(asset)
+        with pytest.raises(OSError):
+            parent.rename(tmp_path / "renamed")
+        assert Path(guarded).read_bytes() == b"original synthetic installer bytes"
+    replacement.replace(asset)
+    assert asset.read_bytes() == b"untrusted replacement"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Requires native NTFS sharing")
+def test_distribution_guard_refuses_existing_writer_and_hard_link(tmp_path):
+    from modelito._windows_private_state import (
+        WindowsPrivateStateError, guard_windows_distribution,
+    )
+
+    asset = tmp_path / "OllamaSetup.exe"
+    asset.write_bytes(b"synthetic")
+    with asset.open("r+b"):
+        with pytest.raises(WindowsPrivateStateError):
+            with guard_windows_distribution(str(asset)):
+                pytest.fail("A competing writer must prevent acquisition")
+    os.link(asset, tmp_path / "alias.exe")
+    with pytest.raises(WindowsPrivateStateError):
+        with guard_windows_distribution(str(asset)):
+            pytest.fail("A hard-linked asset must not be handed off")

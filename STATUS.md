@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 13:53
+Last updated: 2026-12-07 14:06
 
 ## Project purpose
 
@@ -11,6 +11,17 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+**Installer handoff security candidate:** the earlier post-signature pathname
+recheck cannot prevent concurrent replacement before the OS opens the file.
+This focused candidate retains native local NTFS ancestor handles and a
+read-only-sharing installer handle across exact digest, Authenticode and
+synchronous process creation using a volume-GUID path. No shell elevation,
+permission repair or path fallback is attempted. macOS asynchronous pathname
+handoff now fails closed; verified download, manual user step and exact CLI
+resume remain available. Native Windows sharing tests and ordinary CI are
+required; actual installer/upgrade and a safe macOS automatic handoff remain
+unverified. No public release, pin or default changes.
 
 The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
 tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
@@ -754,4 +765,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 13:53
+Last updated: 2026-12-07 14:06

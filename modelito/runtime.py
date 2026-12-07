@@ -926,10 +926,11 @@ class RuntimeManager:
     ) -> RuntimeInstallPlan:
         """Open the verified official native installer only with explicit consent.
 
-        Windows requires a valid native Authenticode signature; macOS hands the
-        verified DMG to the user's OS. This returns the same awaiting-user plan
-        and never claims installation, readiness, ownership or an update.
-        Linux archives remain manual and are not executed or unpacked.
+        Windows requires a pinned native file/namespace, a valid Authenticode
+        signature and synchronous image creation without shell elevation. This
+        returns the same awaiting-user plan, never installation or readiness.
+        macOS DMGs and Linux archives require the verified manual user step;
+        unbound or unavailable native handoff fails closed.
         """
         from ._runtime_installation import handoff_installation_distribution
 

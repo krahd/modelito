@@ -5,6 +5,7 @@ All fixtures are synthetic. No real installer or GUI program is executed.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import subprocess
 import sys
@@ -36,6 +37,19 @@ def setup(tmp_path, monkeypatch):
     asset.write_bytes(b"safe unsigned synthetic test fixture")
     digest = hashlib.sha256(asset.read_bytes()).hexdigest()
     calls = {"validate": [], "signature": [], "open": []}
+    pinned = False
+
+    @contextmanager
+    def guard(path):
+        nonlocal pinned
+        assert path == str(asset) and not pinned
+        pinned = True
+        try:
+            yield path
+        finally:
+            pinned = False
+
+    monkeypatch.setattr(installation, "guard_windows_distribution", guard)
 
     def validate(manager_arg, plan, path, release, timeout, cancellation):
         calls["validate"].append((path, release))
@@ -44,9 +58,11 @@ def setup(tmp_path, monkeypatch):
         return digest
 
     def signature(path, deadline, token):
+        assert pinned
         calls["signature"].append(path)
 
     def open_file(path, deadline, token):
+        assert pinned
         calls["open"].append(path)
 
     monkeypatch.setattr(installation, "validate_installation_distribution", validate)
@@ -127,30 +143,48 @@ def test_cancellation_before_verification_and_launch(setup):
     assert all(not events for events in calls.values())
 
 
-def test_mac_os_uses_system_launcher_not_shell_or_provider_credentials(setup, monkeypatch, tmp_path):
+def test_mac_os_refuses_unbound_launchservices_handoff(setup, monkeypatch, tmp_path):
     manager, _, calls, _ = setup
     monkeypatch.setattr(installation, "_platform", lambda: "darwin")
     monkeypatch.setattr(installation.platform, "machine", lambda: "arm64")
     asset = tmp_path / "Ollama.dmg"
     asset.write_bytes(b"verified synthetic dmg data")
-    digest = hashlib.sha256(asset.read_bytes()).hexdigest()
-    monkeypatch.setattr(installation, "validate_installation_distribution",
-                        lambda *args: digest)
-    monkeypatch.setenv("OPENAI_API_KEY", "private-must-not-inherit")
-    observed = []
+    monkeypatch.setattr(installation.subprocess, "run",
+                        lambda *a, **kw: pytest.fail("Unbound OS launch"))
+    with pytest.raises(RuntimeOperationError) as error:
+        handoff(manager, asset)
+    assert error.value.code == "installer_handoff_unbound"
+    assert all(not events for events in calls.values())
 
-    def fake(command, **kwargs):
-        observed.append((command, kwargs))
-        return subprocess.CompletedProcess(command, 0, b"", b"")
 
-    monkeypatch.setattr(installation.subprocess, "run", fake)
-    result = handoff(manager, asset)
-    assert result.status == "awaiting_user"
-    assert observed[0][0] == ["/usr/bin/open", str(asset)]
-    assert observed[0][1]["cwd"] == str(asset.parent)
-    assert observed[0][1]["env"].get("OPENAI_API_KEY") is None
-    assert observed[0][1]["stdin"] == subprocess.DEVNULL
-    assert calls["open"] == [] and calls["signature"] == []
+def test_guard_failure_does_not_fall_back_to_path_launch(setup, monkeypatch):
+    manager, asset, calls, _ = setup
+
+    @contextmanager
+    def refused(_path):
+        raise installation.WindowsPrivateStateError("child_open_failed")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(installation, "guard_windows_distribution", refused)
+    with pytest.raises(RuntimeOperationError) as error:
+        handoff(manager, asset)
+    assert error.value.code == "installer_handoff_unbound"
+    assert not calls["signature"] and not calls["open"]
+
+
+def test_changed_bytes_before_guard_are_rejected_before_signature(setup, monkeypatch):
+    manager, asset, calls, _ = setup
+
+    @contextmanager
+    def changed(path):
+        asset.write_bytes(b"replaced between validation and guard")
+        yield path
+
+    monkeypatch.setattr(installation, "guard_windows_distribution", changed)
+    with pytest.raises(RuntimeOperationError) as error:
+        handoff(manager, asset)
+    assert error.value.code in {"distribution_digest", "distribution_changed"}
+    assert not calls["signature"] and not calls["open"]
 
 
 def test_native_authenticode_uses_fixed_command_and_minimal_environment(tmp_path, monkeypatch):
@@ -200,20 +234,33 @@ def test_windows_installer_handoff_has_no_ambient_provider_keys(tmp_path, monkey
 
     def fake(command, **kwargs):
         seen.append((command, kwargs))
-        return subprocess.CompletedProcess(command, 0, "handoff_requested\n", "")
 
-    monkeypatch.setattr(installation.subprocess, "run", fake)
+    monkeypatch.setattr(installation.subprocess, "Popen", fake)
     installation._open_windows_installer(
         path, time.monotonic() + 5, CancellationToken(),
     )
     command, kwargs = seen[0]
-    assert "-NoProfile" in command and "-NonInteractive" in command
-    assert "Start-Process" in " ".join(command)
-    assert str(path) not in " ".join(command)
-    assert kwargs["env"]["MODELITO_VERIFIED_INSTALLER"] == str(path)
+    assert command == [str(path)] and kwargs["executable"] == str(path)
+    assert kwargs["shell"] is False and kwargs["close_fds"] is True
+    assert kwargs["cwd"] == str(tmp_path / "trusted")
+    assert kwargs["env"]["SystemRoot"] == str(tmp_path / "trusted")
     assert "OPENAI_API_KEY" not in kwargs["env"]
 
 
+def test_windows_launch_failure_does_not_retry(tmp_path, monkeypatch):
+    seen = []
+
+    def fail(*args, **kwargs):
+        seen.append(args)
+        raise OSError("synthetic elevation required")
+
+    monkeypatch.setattr(installation.subprocess, "Popen", fail)
+    with pytest.raises(RuntimeOperationError) as error:
+        installation._open_windows_installer(
+            tmp_path / "OllamaSetup.exe", time.monotonic() + 5, CancellationToken(),
+        )
+    assert error.value.code == "installer_handoff_failed"
+    assert len(seen) == 1
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires actual Win32 system directory")

@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 from . import ollama_service
+from ._windows_private_state import WindowsPrivateStateError, guard_windows_distribution
 from ._http_deadline import CancellationToken, urlopen
 from .runtime import (
     RuntimeCancelledError, RuntimeFailure, RuntimeInstallation, RuntimeInstallPlan,
@@ -583,7 +584,7 @@ def _verify_windows_installer_signature(path: Path, deadline: float, token: Canc
         result = subprocess.run(
             [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
              "-Command", fixed_command],
-            env=env, cwd=str(path.parent), stdin=subprocess.DEVNULL,
+            env=env, cwd=str(system_root), stdin=subprocess.DEVNULL,
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=min(_remaining(deadline, token), 120.0), check=False,
         )
@@ -634,8 +635,13 @@ def _recheck_installation_asset(
 
 
 def _open_windows_installer(path: Path, deadline: float, token: CancellationToken) -> None:
-    """Hand off a verified installer without inheriting ambient provider keys."""
-    powershell, system_root = _native_windows_powershell()
+    """Create the image synchronously while the caller holds the file guard.
+
+    Do not delegate a mutable path to an asynchronous shell/elevation broker.
+    A native elevation-required or other launch error fails closed; the user
+    may still follow the official manual installation instructions.
+    """
+    _, system_root = _native_windows_powershell()
     environment = {
         key: os.environ[key] for key in
         ("SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
@@ -643,24 +649,17 @@ def _open_windows_installer(path: Path, deadline: float, token: CancellationToke
     }
     environment["SystemRoot"] = str(system_root)
     environment["WINDIR"] = str(system_root)
-    environment["MODELITO_VERIFIED_INSTALLER"] = str(path)
-    fixed_command = (
-        "$ErrorActionPreference = 'Stop'; "
-        "Start-Process -FilePath $env:MODELITO_VERIFIED_INSTALLER; "
-        "[Console]::WriteLine('handoff_requested'); exit 0"
-    )
+    _remaining(deadline, token)
     try:
-        result = subprocess.run(
-            [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
-             "-Command", fixed_command],
-            cwd=str(path.parent), env=environment, stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=min(_remaining(deadline, token), 30.0), check=False,
+        # Popen on Windows returns after CreateProcess has opened the image.
+        # Never wait for, terminate, retry or infer ownership of the installer.
+        subprocess.Popen(
+            [str(path)], executable=str(path), cwd=str(system_root),
+            env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, close_fds=True, shell=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
         raise _distribution_error("installer_handoff_failed") from None
-    if result.returncode != 0 or result.stdout.strip() != "handoff_requested":
-        raise _distribution_error("installer_handoff_failed")
 
 
 def handoff_installation_distribution(
@@ -670,9 +669,10 @@ def handoff_installation_distribution(
 ) -> RuntimeInstallPlan:
     """Present a fully verified installer to the user's native OS.
 
-    Windows additionally requires Authenticode before ShellExecute. macOS
-    opens a DMG via LaunchServices; Linux archives are not auto-extracted.
-    Successful handoff still means awaiting user, never installed.
+    Windows requires a pinned native namespace and read-only sharing through
+    Authenticode verification and synchronous image creation. macOS and Linux
+    retain the separately verified manual user step until an equivalent
+    object-bound handoff exists. Success is awaiting user, never installed.
     """
     _check_plan(manager, plan, release_version)
     if confirmed is not True:
@@ -680,7 +680,11 @@ def handoff_installation_distribution(
     deadline = time.monotonic() + _timeout(timeout)
     token = _cancellation(cancellation)
     system = _platform()
-    if system != "darwin" and not system.startswith("win"):
+    if system == "darwin":
+        # LaunchServices accepts a pathname asynchronously; verification and
+        # even an advisory fd lock cannot bind the bytes it opens later.
+        raise _distribution_error("installer_handoff_unbound")
+    if not system.startswith("win"):
         raise _distribution_error("interactive_install_unsupported")
     path = Path(artifact)
     if not path.is_absolute() or path.name != _distribution_asset():
@@ -688,29 +692,19 @@ def handoff_installation_distribution(
     digest = validate_installation_distribution(
         manager, plan, path, release_version, _remaining(deadline, token), token,
     )
-    if system.startswith("win"):
-        _verify_windows_installer_signature(path, deadline, token)
-    _recheck_installation_asset(path, digest, deadline, token)
-    _remaining(deadline, token)
-    if system.startswith("win"):
-        _open_windows_installer(path, deadline, token)
-    else:
-        environment = {
-            key: os.environ[key] for key in
-            ("HOME", "TMPDIR", "USER", "LOGNAME", "LANG", "LC_ALL")
-            if key in os.environ
-        }
-        try:
-            result = subprocess.run(
-                ["/usr/bin/open", str(path)], cwd=str(path.parent),
-                env=environment, stdin=subprocess.DEVNULL,
-                capture_output=True, timeout=min(_remaining(deadline, token), 15.0),
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            raise _distribution_error("installer_handoff_failed") from None
-        if result.returncode != 0:
-            raise _distribution_error("installer_handoff_failed")
+    try:
+        # The original name may have changed since metadata verification.
+        # Hash and sign the pinned object, not the original mutable pathname.
+        with guard_windows_distribution(str(path)) as guarded:
+            bound = Path(guarded)
+            _recheck_installation_asset(bound, digest, deadline, token)
+            _verify_windows_installer_signature(bound, deadline, token)
+            _recheck_installation_asset(bound, digest, deadline, token)
+            _remaining(deadline, token)
+            _open_windows_installer(bound, deadline, token)
+    except WindowsPrivateStateError:
+        # No path-based fallback, no privilege or permission repair.
+        raise _distribution_error("installer_handoff_unbound") from None
     # The native dialog or DMG is user-mediated. Opening it never
     # establishes installation completion, ownership or model readiness.
     return plan
