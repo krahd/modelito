@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-06 19:06
+Last updated: 2026-12-06 20:59
 
 ## Project purpose
 
@@ -99,7 +99,7 @@ verification. Neither operation downloads, executes an installer, starts a
 runtime or changes a release pin. The artifact digest is not OS signature
 verification or proof of the installed executable's provenance. Native
 installer execution, platform trust and consumer integration remain gated.
-PR #71 is integrated with all eight applicable PR and eight main-push checks passing; no new runtime dependency or provider is added. The isolated hosted Linux native acceptance candidate is separate test infrastructure, using a standard public GitHub-hosted runner and the exact official stable archive in a private disposable directory. The first hosted run verified the official archive digest but failed native CLI version verification before pull/inference; the ordinary Windows regression also failed the independent wrong-digest classification. The focused follow-up retains the exact hash and change checks while separating Windows pathname and descriptor timestamp baselines, and records bounded diagnostic classifications from the actual native CLI probe. Fresh CI and native results remain required; no native acceptance is inferred from CI fixtures.
+PR #71 is integrated with all eight applicable PR and eight main-push checks passing; no new runtime dependency or provider is added. The isolated hosted Linux native acceptance candidate is separate test infrastructure, using a standard public GitHub-hosted runner and the exact official stable archive in a private disposable directory. The first hosted run verified the official archive digest but failed native CLI version verification before pull/inference; the ordinary Windows regression also failed the independent wrong-digest classification. The focused follow-up retains the exact hash and change checks while separating Windows pathname and descriptor timestamp baselines, and records bounded diagnostic classifications from the actual native CLI probe. All ordinary CI including Windows and the SDK comparison passed at `64b28d5f…`. The exact native run still failed before pull/inference: the actual CLI probe exited 2, panicked and reported missing HOME. The focused repair supplies a disposable HOME/USERPROFILE and temporary location to the existing single isolated version probe; regression tests cover real synthetic execution, cleanup on success/failure and inability to create the home. Exact-head CI and native execution remain required. No native acceptance is inferred from fixtures. BatLLM #107 integrated the explicit same-plan user-step resume and its post-merge CI, multiplatform and dependency audit succeeded.
 
 The migration is additive until verified replacements are activated and the
 superseded implementations are removed from BatLLM. Its ordinary download A4
@@ -665,4 +665,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-06 19:06
+Last updated: 2026-12-06 20:59

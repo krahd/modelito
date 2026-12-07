@@ -31,7 +31,11 @@ operation rechecks the selected path, executes its CLI version command
 once and accepts only a uniquely reported client version with a successful
 exit. It does not use the server's version as a client version. The subprocess
 uses a temporary non-listening numeric loopback origin and a minimal
-environment, with no ambient remote endpoint, proxy or API keys. The
+environment, with no ambient remote endpoint, proxy or API keys. A newly
+created disposable home and temporary directory satisfy Ollama's native
+startup requirements without reading or writing the user's usual home or
+model store. The directory is cleaned on normal exit and subprocess failure;
+this is not an OS sandbox for an untrusted executable. The
 timeout bounds the ordinary CLI subprocess wait, not arbitrary filesystem
 stalls or hostile child descendants. This does not verify signatures,
 binary authenticity, install receipt, compatibility, or model readiness.

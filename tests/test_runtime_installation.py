@@ -91,18 +91,32 @@ def test_changed_candidate_never_executes(manager, candidate, monkeypatch):
     assert result.failure.code == "installation_candidate_changed"
 
 
-def test_client_probe_isolated_from_ambient_server_and_credentials(manager, candidate, monkeypatch):
+def test_client_probe_isolated_from_ambient_server_and_credentials(manager, candidate, monkeypatch, tmp_path):
     monkeypatch.setenv("OLLAMA_HOST", "https://remote.example")
     monkeypatch.setenv("HTTP_PROXY", "http://remote.example")
     monkeypatch.setenv("OPENAI_API_KEY", "private")
+    monkeypatch.setenv("OLLAMA_MODELS", "foreign-model-store")
+    foreign_home = tmp_path / "foreign-home"
+    foreign_home.mkdir()
+    for key in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH"):
+        monkeypatch.setenv(key, str(foreign_home))
     calls = []
+    homes = []
 
     def run(args, **kw):
         calls.append(args)
         assert args == [candidate, "--version"]
         assert kw["stdin"] == subprocess.DEVNULL and kw["timeout"] == 2
         assert kw["env"]["NO_PROXY"] == "*"
-        assert "HTTP_PROXY" not in kw["env"] and "OPENAI_API_KEY" not in kw["env"]
+        assert not {"HTTP_PROXY", "OPENAI_API_KEY", "OLLAMA_MODELS", "HOMEDRIVE", "HOMEPATH"} & kw["env"].keys()
+        home = Path(kw["env"]["HOME"])
+        homes.append(home)
+        assert home.is_absolute() and home.is_dir() and not list(home.iterdir())
+        assert home != foreign_home
+        assert all(kw["env"][key] == str(home) for key in ("USERPROFILE", "TMPDIR", "TMP", "TEMP"))
+        if os.name == "posix":
+            assert home.stat().st_mode & 0o077 == 0
+        (home / "cli-created-state").write_text("disposable", encoding="utf-8")
         port = int(kw["env"]["OLLAMA_HOST"].rsplit(":", 1)[1])
         assert kw["env"]["OLLAMA_HOST"] == f"http://127.0.0.1:{port}"
         with socket.socket() as probe:
@@ -115,6 +129,8 @@ def test_client_probe_isolated_from_ambient_server_and_credentials(manager, cand
     result = manager.verify_installation(expected_executable=candidate, timeout=2)
     assert result.status == "verified" and result.client_version == "0.12.6"
     assert len(calls) == 1
+    assert len(homes) == 1 and not homes[0].exists()
+    assert not list(foreign_home.iterdir())
 
 
 @pytest.mark.parametrize("code,output", [
@@ -137,11 +153,29 @@ def test_invalid_version_not_success(manager, candidate, monkeypatch, code, outp
     (PermissionError("private"), "installation_probe_failed"),
 ])
 def test_probe_failure_is_sanitised(manager, candidate, monkeypatch, error, code):
+    homes = []
+
     def run(*args, **kw):
+        home = Path(kw["env"]["HOME"])
+        homes.append(home)
+        assert home.is_dir()
+        (home / "partial-state").write_text("disposable", encoding="utf-8")
         raise error
+
     monkeypatch.setattr(installation.subprocess, "run", run)
     result = manager.verify_installation(expected_executable=candidate)
     assert result.status == "unknown" and result.failure.code == code
+    assert "private" not in repr(result.failure)
+    assert len(homes) == 1 and not homes[0].exists()
+
+
+def test_probe_home_creation_failure_never_executes(manager, candidate, monkeypatch):
+    def unavailable(**kwargs):
+        raise PermissionError("private")
+    monkeypatch.setattr(installation.tempfile, "TemporaryDirectory", unavailable)
+    monkeypatch.setattr(installation.subprocess, "run", lambda *a, **kw: pytest.fail("execution"))
+    result = manager.verify_installation(expected_executable=candidate)
+    assert result.status == "unknown" and result.failure.code == "installation_probe_failed"
     assert "private" not in repr(result.failure)
 
 
@@ -193,6 +227,9 @@ def test_explicit_cli_probe_runs_real_synthetic_process(manager, tmp_path, monke
         '[ -z "$OPENAI_API_KEY" ] || exit 3\n'
         '[ "$NO_PROXY" = "*" ] || exit 4\n'
         'case "$OLLAMA_HOST" in http://127.0.0.1:*) ;; *) exit 5 ;; esac\n'
+        '[ -n "$HOME" ] && [ -d "$HOME" ] || exit 6\n'
+        '[ "$USERPROFILE" = "$HOME" ] && [ "$TMPDIR" = "$HOME" ] || exit 7\n'
+        'printf "probe" > "$HOME/cli-created-state" || exit 8\n'
         'printf "Warning: client version is 0.12.6\\n"\n',
         encoding="utf-8",
     )

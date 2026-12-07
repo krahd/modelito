@@ -16,6 +16,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Literal
 from urllib.parse import urlsplit
@@ -166,16 +167,27 @@ def verify_installation(
         # Ollama --version normally queries its configured server. Reserve a
         # non-listening numeric loopback port and supply a minimal environment
         # so a server or proxy cannot provide the purported client version.
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved:
+        # Native Ollama initialises its home-dependent configuration even
+        # for --version. An absent home can panic; the user's actual home
+        # could expose settings/credentials or receive new files. Supply a
+        # fresh disposable home and temp location for this one probe.
+        with (
+            tempfile.TemporaryDirectory(prefix="modelito-version-") as probe_home,
+            socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved,
+        ):
             if sys.platform.startswith("win") and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
                 reserved.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             reserved.bind(("127.0.0.1", 0))
             port = reserved.getsockname()[1]
             env = {
-                key: os.environ[key] for key in ("SystemRoot", "WINDIR", "TEMP", "TMP")
+                key: os.environ[key] for key in ("SystemRoot", "WINDIR")
                 if key in os.environ
             }
-            env.update(OLLAMA_HOST=f"http://127.0.0.1:{port}", NO_PROXY="*")
+            env.update(
+                HOME=probe_home, USERPROFILE=probe_home,
+                TMPDIR=probe_home, TMP=probe_home, TEMP=probe_home,
+                OLLAMA_HOST=f"http://127.0.0.1:{port}", NO_PROXY="*",
+            )
             proc = subprocess.run(
                 [expected_executable, "--version"], env=env,
                 cwd=str(Path(expected_executable).parent), stdin=subprocess.DEVNULL,
