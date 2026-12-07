@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   native-linux:
-    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/hosted-native-ollama-linux-20261206')) }}
+    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/hosted-native-ollama-linux-20261206' || github.head_ref == 'test/hosted-native-model-removal-20261207'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

@@ -23,7 +23,7 @@ from unittest.mock import patch
 from modelito import ollama_service
 from modelito._http_deadline import _direct_origin
 from modelito.runtime import (
-    DownloadProgress, RuntimeCancelledError, RuntimeManager,
+    DownloadProgress, RuntimeCancelledError, RuntimeManager, RuntimeOperationError,
 )
 
 RELEASE = "0.40.18"
@@ -79,6 +79,68 @@ def verify_serving_store_manifest(store, digest):
         raise
     except (OSError, RuntimeError):
         raise AcceptanceFailure("serving_store_manifest_unverified") from None
+
+
+def verify_model_removal(runtime, model, store, report):
+    """Mutate only the previously verified single-model disposable store.
+
+    Called after native inference, inside the same direct-origin and owned-child
+    scope. Do not reuse this as a general user-store cleanup helper.
+    """
+    require(model.name == MODEL and model.digest is not None
+            and model.remote_model is None and model.remote_host is None,
+            "removal_target_unverified")
+    require(runtime.list_models(timeout=10) == (model,), "removal_inventory_not_private")
+    verify_serving_store_manifest(store, model.digest.removeprefix("sha256:"))
+    prepared = runtime.prepare(MODEL, timeout=120)
+    require(prepared.installed_model == model, "removal_preparation_changed")
+    running = runtime.list_running_models(timeout=10)
+    require(len(running) == 1 and running[0].name == MODEL
+            and running[0].digest == model.digest
+            and running[0].remote_model is None and running[0].remote_host is None,
+            "removal_running_target_unverified")
+
+    # A real running target must be rejected, without unloading or deleting it.
+    try:
+        runtime.delete(MODEL, expected_digest=model.digest, confirm_shared=True, timeout=30)
+    except RuntimeOperationError as exc:
+        require(exc.code == "model_running", "running_delete_wrong_failure")
+    else:
+        raise AcceptanceFailure("running_delete_not_refused")
+    require(runtime.list_models(timeout=10) == (model,)
+            and runtime.list_running_models(timeout=10) == running,
+            "running_delete_changed_inventory")
+
+    # The only requested destructive operations follow explicit test consent
+    # on this same isolated endpoint, exact name and observed digest.
+    unloaded = runtime.unload(MODEL, expected_digest=model.digest, confirm_shared=True, timeout=30)
+    require(unloaded.disposition == "unloaded" and unloaded.model == MODEL
+            and unloaded.digest == model.digest and unloaded.endpoint == runtime.endpoint,
+            "native_unload_unverified")
+    require(not runtime.list_running_models(timeout=10)
+            and runtime.list_models(timeout=10) == (model,), "unload_changed_installed_inventory")
+    verify_serving_store_manifest(store, model.digest.removeprefix("sha256:"))
+    try:
+        runtime.delete(MODEL, expected_digest="0" * 64, confirm_shared=True, timeout=30)
+    except RuntimeOperationError as exc:
+        require(exc.code == "target_changed", "stale_delete_wrong_failure")
+    else:
+        raise AcceptanceFailure("stale_delete_not_refused")
+    require(runtime.list_models(timeout=10) == (model,), "stale_delete_changed_inventory")
+
+    deleted = runtime.delete(MODEL, expected_digest=model.digest, confirm_shared=True, timeout=30)
+    require(deleted.model == MODEL and deleted.digest == model.digest
+            and deleted.endpoint == runtime.endpoint, "native_delete_unverified")
+    require(not runtime.list_models(timeout=10) and not runtime.list_running_models(timeout=10),
+            "native_delete_inventory_not_empty")
+    named = store / "manifests-v2" / "ollama.com" / "library" / "qwen3" / "0.6b"
+    require(not os.path.lexists(named), "deleted_named_manifest_still_present")
+    report["model_removal"] = {
+        "running_delete_refused": True, "stale_digest_refused": True,
+        "unload_observed": True, "installed_manifest_retained_after_unload": True,
+        "delete_observed": True, "named_manifest_absent": True,
+        "reclaimed_bytes": "unknown",
+    }
 
 
 def new_endpoint():
@@ -264,6 +326,7 @@ def run(args, report):
             ], check=False, timeout=1200)
             report["native_inference"] = json.loads(native_report.read_text(encoding="utf-8"))
             require(check.returncode == 0, "native_inference_acceptance_failed")
+            verify_model_removal(runtime, model, store, report)
             stopped = runtime.stop(timeout=10)
             report["conservative_stop"] = stopped.disposition
             require(stopped.disposition == "ownership_unknown" and child.poll() is None,
@@ -290,6 +353,8 @@ def main():
         # Only locally defined fixed diagnostic codes may appear in CI logs.
         if isinstance(exc, AcceptanceFailure):
             report["failure_code"] = str(exc)
+        elif isinstance(exc, RuntimeOperationError):
+            report["runtime_failure_code"] = exc.code
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["result"] == "passed" else 1
 
