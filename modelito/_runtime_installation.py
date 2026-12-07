@@ -1,10 +1,12 @@
-"""Explicit installation evidence and official user-mediated setup guidance.
+"""Explicit installation evidence, official bytes and consented OS handoff.
 
-No installer, shell, browser, model download, or service start is executed.
-The explicit distribution verifier reads only official release metadata and a staged file.
+Only a separately user-confirmed handoff may open an OS installer or DMG.
+Discovery, validation, download planning and normal client construction are
+non-executing. Installer handoff is never evidence of successful installation.
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import ipaddress
 import json
@@ -534,6 +536,184 @@ def download_installation_distribution(
             _owned_download_temp(temporary, identity)
         # A successfully linked target is never unlinked on an ambiguous
         # post-publish failure. The caller must reinspect it explicitly.
+
+
+
+
+def _native_windows_powershell() -> tuple[Path, Path]:
+    """Resolve trusted system PowerShell through the Win32 API, not PATH/env."""
+    try:
+        kernel = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
+        get_directory = kernel.GetSystemDirectoryW
+        get_directory.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
+        get_directory.restype = ctypes.c_uint
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = get_directory(buffer, len(buffer))
+        if length <= 0 or length >= len(buffer):
+            raise ValueError("native system directory unavailable")
+        system_dir = Path(buffer.value)
+        if not system_dir.is_absolute():
+            raise ValueError("native system directory invalid")
+        powershell = system_dir / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        if not powershell.is_file():
+            raise ValueError("native PowerShell unavailable")
+        return powershell, system_dir.parent
+    except (AttributeError, OSError, ValueError):
+        raise _distribution_error("distribution_signature") from None
+
+
+def _verify_windows_installer_signature(path: Path, deadline: float, token: CancellationToken) -> None:
+    """Verify a valid native Authenticode signature without executing the asset."""
+    powershell, system_root = _native_windows_powershell()
+    env = {
+        key: os.environ[key] for key in
+        ("SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
+        if key in os.environ
+    }
+    env["SystemRoot"] = str(system_root)
+    env["WINDIR"] = str(system_root)
+    env["MODELITO_VERIFIED_INSTALLER"] = str(path)
+    fixed_command = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$sig = Get-AuthenticodeSignature -LiteralPath $env:MODELITO_VERIFIED_INSTALLER; "
+        "if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) { exit 1 }; "
+        "[Console]::WriteLine('signature_valid'); exit 0"
+    )
+    try:
+        result = subprocess.run(
+            [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
+             "-Command", fixed_command],
+            env=env, cwd=str(path.parent), stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=min(_remaining(deadline, token), 120.0), check=False,
+        )
+        _remaining(deadline, token)
+    except (RuntimeCancelledError, RuntimeOperationError):
+        raise
+    except (OSError, subprocess.TimeoutExpired):
+        raise _distribution_error("distribution_signature") from None
+    if result.returncode != 0 or result.stdout.strip() != "signature_valid":
+        raise _distribution_error("distribution_signature")
+
+
+
+def _recheck_installation_asset(
+    path: Path, expected: str, deadline: float, token: CancellationToken,
+) -> None:
+    """Bind an OS handoff to currently observed official staged bytes."""
+    try:
+        before = path.lstat()
+        if not _ordinary_file(before):
+            raise _distribution_error("distribution_changed")
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            opened = os.fstat(source.fileno())
+            if not _ordinary_file(opened) or (
+                (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
+            ):
+                raise _distribution_error("distribution_changed")
+            while True:
+                _remaining(deadline, token)
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+            if (
+                _file_identity(os.fstat(source.fileno())) != _file_identity(opened)
+                or _file_identity(path.lstat()) != _file_identity(before)
+            ):
+                raise _distribution_error("distribution_changed")
+        if digest.hexdigest() != expected:
+            raise _distribution_error("distribution_digest")
+    except (RuntimeOperationError, RuntimeCancelledError):
+        raise
+    except OSError:
+        raise _distribution_error("distribution_changed") from None
+
+
+
+
+def _open_windows_installer(path: Path, deadline: float, token: CancellationToken) -> None:
+    """Hand off a verified installer without inheriting ambient provider keys."""
+    powershell, system_root = _native_windows_powershell()
+    environment = {
+        key: os.environ[key] for key in
+        ("SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
+        if key in os.environ
+    }
+    environment["SystemRoot"] = str(system_root)
+    environment["WINDIR"] = str(system_root)
+    environment["MODELITO_VERIFIED_INSTALLER"] = str(path)
+    fixed_command = (
+        "$ErrorActionPreference = 'Stop'; "
+        "Start-Process -FilePath $env:MODELITO_VERIFIED_INSTALLER; "
+        "[Console]::WriteLine('handoff_requested'); exit 0"
+    )
+    try:
+        result = subprocess.run(
+            [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
+             "-Command", fixed_command],
+            cwd=str(path.parent), env=environment, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=min(_remaining(deadline, token), 30.0), check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise _distribution_error("installer_handoff_failed") from None
+    if result.returncode != 0 or result.stdout.strip() != "handoff_requested":
+        raise _distribution_error("installer_handoff_failed")
+
+
+def handoff_installation_distribution(
+    manager: RuntimeManager, plan: RuntimeInstallPlan,
+    artifact: str | os.PathLike[str], release_version: str,
+    confirmed: bool, timeout: float, cancellation: CancellationToken | None,
+) -> RuntimeInstallPlan:
+    """Present a fully verified installer to the user's native OS.
+
+    Windows additionally requires Authenticode before ShellExecute. macOS
+    opens a DMG via LaunchServices; Linux archives are not auto-extracted.
+    Successful handoff still means awaiting user, never installed.
+    """
+    _check_plan(manager, plan, release_version)
+    if confirmed is not True:
+        raise ValueError("Opening the OS installer requires explicit user consent")
+    deadline = time.monotonic() + _timeout(timeout)
+    token = _cancellation(cancellation)
+    system = _platform()
+    if system != "darwin" and not system.startswith("win"):
+        raise _distribution_error("interactive_install_unsupported")
+    path = Path(artifact)
+    if not path.is_absolute() or path.name != _distribution_asset():
+        raise ValueError("The official staged installer path must be absolute and exact")
+    digest = validate_installation_distribution(
+        manager, plan, path, release_version, _remaining(deadline, token), token,
+    )
+    if system.startswith("win"):
+        _verify_windows_installer_signature(path, deadline, token)
+    _recheck_installation_asset(path, digest, deadline, token)
+    _remaining(deadline, token)
+    if system.startswith("win"):
+        _open_windows_installer(path, deadline, token)
+    else:
+        environment = {
+            key: os.environ[key] for key in
+            ("HOME", "TMPDIR", "USER", "LOGNAME", "LANG", "LC_ALL")
+            if key in os.environ
+        }
+        try:
+            result = subprocess.run(
+                ["/usr/bin/open", str(path)], cwd=str(path.parent),
+                env=environment, stdin=subprocess.DEVNULL,
+                capture_output=True, timeout=min(_remaining(deadline, token), 15.0),
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise _distribution_error("installer_handoff_failed") from None
+        if result.returncode != 0:
+            raise _distribution_error("installer_handoff_failed")
+    # The native dialog or DMG is user-mediated. Opening it never
+    # establishes installation completion, ownership or model readiness.
+    return plan
 
 
 def resume_installation(

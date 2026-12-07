@@ -147,3 +147,53 @@ privilege requests, updates preserving state, distribution portability and
 the complete no-technical-knowledge onboarding experience. Those remain
 native/application acceptance gates, rather than being inferred from a
 successful file transfer or a synthetic HTTP fixture.
+
+
+### User-mediated native installer handoff
+
+The unreleased Modelito provisioning candidate adds a separate, explicit
+`RuntimeManager.handoff_installation_distribution()` method after verified
+download or validation. This operation is optional. It never runs during
+ordinary import, discovery, CI or user-interface startup.
+
+```python
+plan = runtime.plan_installation(action="install")
+# User explicitly approves opening this exact, already staged OS installer.
+pending = runtime.handoff_installation_distribution(
+    plan, artifact=absolute_verified_asset_path,
+    release_version=exact_stable_release, confirmed=True,
+    timeout=180, cancellation=token,
+)
+assert pending.status == "awaiting_user"
+# The application waits for the actual user to finish the OS workflow.
+# Only then may it call resume_installation with the explicitly selected
+# executable path and verify the exact installed client version.
+```
+
+A Windows handoff first revalidates the official release metadata, exact
+staged bytes and SHA-256, requires a native Authenticode status of
+`Valid` from the system PowerShell in a fixed command without inherited
+API keys or proxies, then rechecks the exact staged bytes before a native system
+PowerShell Start-Process handoff in a scrubbed environment. The OS may display
+SmartScreen, installer
+consent or other dialogs. Successful ShellExecute is **not** successful
+installation. Failure to establish native signature trust blocks the
+handoff; no signature bypass, alternate installer, remote target or
+automatic retry is attempted.
+
+On macOS, the exact verified `.dmg` is handed to LaunchServices through
+the system `/usr/bin/open` command (not a shell or install script), with a
+limited environment. Mounting or presenting a DMG does not move an
+application into Applications, validate its installed code or prove that the
+user completed Gatekeeper prompts. Linux `.tar.zst` archives remain
+explicitly unsupported for automatic execution and extraction: the
+separate official manual instructions are still required. No user
+installation is initiated by this candidate in GitHub CI; synthetic
+fixtures test only contracts, not OS trust prompts or real installation.
+
+This operation does not stop or replace any running Ollama service and
+does not change installed model weights, application state, file
+permissions or runtime preferences. Actual native interactive
+installer/update, provider-distribution signatures and clean-platform
+first-run/upgrade acceptance remain release gates. The installer
+handoff is never used as an inference or service-readiness signal.
