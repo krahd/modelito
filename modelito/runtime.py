@@ -927,7 +927,8 @@ class RuntimeManager:
         """Open the verified official native installer only with explicit consent.
 
         Windows requires a pinned native file/namespace, a valid Authenticode
-        signature and synchronous image creation without shell elevation. This
+        signature and verified native suspended-child identity before resume,
+        without shell elevation or retry. This
         returns the same awaiting-user plan, never installation or readiness.
         macOS DMGs and Linux archives require the verified manual user step;
         unbound or unavailable native handoff fails closed.

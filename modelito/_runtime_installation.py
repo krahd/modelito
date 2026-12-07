@@ -652,11 +652,14 @@ def _open_windows_installer(guard: WindowsDistributionGuard, deadline: float, to
     }
     environment["SystemRoot"] = str(system_root)
     environment["WINDIR"] = str(system_root)
-    _remaining(deadline, token)
+    def check_deadline() -> None:
+        _remaining(deadline, token)
+
+    check_deadline()
     try:
         launch_guarded_windows_image(
             guard, arguments=(), cwd=str(system_root), environment=environment,
-            before_resume=lambda: _remaining(deadline, token),
+            before_resume=check_deadline,
         )
     except (OSError, WindowsPrivateStateError):
         raise _distribution_error("installer_handoff_failed") from None

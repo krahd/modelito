@@ -109,6 +109,27 @@ def check_native_image_creation(stage, report):
         else:
             raise AcceptanceFailure("mismatched_image_resumed")
         report["mismatched_suspended_image_rejected_and_cleaned"] = True
+        report["native_probe_phase"] = "cancel_suspended_image"
+        checks = 0
+
+        def cancel_before_resume():
+            nonlocal checks
+            checks += 1
+            if checks == 2:
+                raise AcceptanceFailure("probe_cancelled_before_resume")
+
+        try:
+            launch_guarded_windows_image(
+                guarded, arguments=("/d", "/c", "exit", "/b", "0"),
+                cwd=str(system_root), environment=env,
+                before_resume=cancel_before_resume, wait_for_exit=True,
+            )
+        except AcceptanceFailure as exc:
+            require(str(exc) == "probe_cancelled_before_resume" and checks == 2,
+                    "unexpected_probe_cancellation")
+        else:
+            raise AcceptanceFailure("cancelled_image_resumed")
+        report["cancelled_suspended_image_cleaned"] = True
         report["native_probe_phase"] = "create_process"
         code = launch_guarded_windows_image(
             guarded, arguments=("/d", "/c", "exit", "/b", "0"),

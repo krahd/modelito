@@ -139,8 +139,10 @@ def test_benign_image_probe_uses_fixed_command_without_installer(monkeypatch, tm
         assert pinned
         observed.append((guard, kwargs))
         assert Path(guard.application_path).read_bytes() == cmd.read_bytes()
+        kwargs["before_resume"]()
         if guard.native_image_path.endswith(".wrong"):
             raise WindowsPrivateStateError("guarded_image_identity_mismatch")
+        kwargs["before_resume"]()
         return returncode
 
     monkeypatch.setattr(hosted, "guard_windows_distribution", guard)
@@ -153,8 +155,9 @@ def test_benign_image_probe_uses_fixed_command_without_installer(monkeypatch, tm
         hosted.check_native_image_creation(stage, report)
         assert report["guarded_benign_image_creation"] is True
         assert not (stage / "modelito-native-image-probe.exe").exists()
-    assert len(observed) == 2
-    guard, kwargs = observed[1]
+    assert len(observed) == 3
+    guard, kwargs = observed[2]
+    assert report["cancelled_suspended_image_cleaned"] is True
     assert kwargs["arguments"] == ("/d", "/c", "exit", "/b", "0")
     assert kwargs["wait_for_exit"] is True
     assert "OPENAI_API_KEY" not in kwargs["environment"]
