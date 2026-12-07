@@ -572,6 +572,41 @@ def _verify_windows_installer_signature(path: Path, deadline: float, token: Canc
         raise _distribution_error("distribution_signature")
 
 
+
+def _recheck_installation_asset(
+    path: Path, expected: str, deadline: float, token: CancellationToken,
+) -> None:
+    """Bind an OS handoff to currently observed official staged bytes."""
+    try:
+        before = path.lstat()
+        if not _ordinary_file(before) or path.resolve(strict=True) != path:
+            raise _distribution_error("distribution_changed")
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            opened = os.fstat(source.fileno())
+            if not _ordinary_file(opened) or (
+                (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
+            ):
+                raise _distribution_error("distribution_changed")
+            while True:
+                _remaining(deadline, token)
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+            if (
+                _file_identity(os.fstat(source.fileno())) != _file_identity(opened)
+                or _file_identity(path.lstat()) != _file_identity(before)
+            ):
+                raise _distribution_error("distribution_changed")
+        if digest.hexdigest() != expected:
+            raise _distribution_error("distribution_digest")
+    except (RuntimeOperationError, RuntimeCancelledError):
+        raise
+    except OSError:
+        raise _distribution_error("distribution_changed") from None
+
+
 def resume_installation(
     manager: RuntimeManager, plan: RuntimeInstallPlan, expected_executable: str,
     release_version: str, user_step_completed: bool, timeout: float,
