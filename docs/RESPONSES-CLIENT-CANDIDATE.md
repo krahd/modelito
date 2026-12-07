@@ -27,3 +27,43 @@ provider substitution. Legacy text calls, structured JSON convenience calls, typ
 streaming and model discovery fail explicitly, without a generation attempt. The
 provider is not an embedder. No live request or BatLLM cloud selection is authorised
 by this candidate. Live acceptance, release and downstream integration remain open.
+
+
+## Explicit one-request live acceptance
+
+The repository includes `scripts/check_live_openai_responses.py`, a
+**separately authorised** acceptance entry point for the existing synchronous
+Responses candidate. It is not part of default CI. No hosted call occurs
+without the literal `--allow-paid` flag, an explicit model identifier, and
+the `OPENAI_API_KEY` environment credential. Never supply the key on the
+command line or commit it to a repository.
+
+In an environment where the maintainer has already supplied the credential
+through a secure secrets mechanism, select a fresh absolute report path:
+
+```sh
+python scripts/check_live_openai_responses.py \
+  --model EXACT_PROVIDER_MODEL_ID \
+  --allow-paid \
+  --max-output-tokens 256 \
+  --timeout 30 \
+  --report-json /absolute/existing/directory/new-response-report.json
+```
+
+The fixed request asks for the word OK. The runner performs at most one native
+request and verifies provider/model identity, completed response, answer
+versus exposed reasoning or summary, and usage against the transient native
+payload. If reasoning is not exposed, absence is recorded rather than
+reconstructed. The report includes fixed status codes, source digest, model
+identity and counts, not the credential, raw response, provider exception
+bodies, generated text or reasoning text. It refuses to overwrite evidence.
+Raw capture is transient for verification, not permission to retain it.
+
+Output-token limits and a timeout do **not** cap API charges, input-token
+costs or provider-side retention. An actual run requires explicit separate
+approval of the selected account/model and possible charges; no paid request
+has been executed by this implementation. Offline regressions exercise
+gating, exact-request semantics, redaction, incomplete/refused/changed-model
+responses and one-attempt behaviour. They are not live acceptance.
+A passing one-request report would not establish desktop credential storage,
+cloud desktop selection, streaming, additional providers, or public release.
