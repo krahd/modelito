@@ -1,4 +1,4 @@
-"""Opt-in native acceptance in a disposable standard GitHub-hosted POSIX VM.
+"""Opt-in native acceptance in a disposable standard GitHub-hosted VM.
 
 No production API additions, root installation, paid inference or self-hosted
 runner access. Retain the content-free evidence in CI logs, not model files.
@@ -10,20 +10,25 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
 import re
+import runpy
+import shutil
 import signal
+import stat
 import socket
 import subprocess
 import sys
+import time
+import zipfile
 
 from unittest.mock import patch
 
-from modelito import ollama_service
+from modelito import _runtime_installation, _runtime_lifecycle, ollama_service
 from modelito._http_deadline import _direct_origin
 from modelito.runtime import (
-    DownloadProgress, RuntimeCancelledError, RuntimeManager, RuntimeOperationError,
+    CancellationToken, DownloadProgress, RuntimeCancelledError, RuntimeManager, RuntimeOperationError,
 )
 
 RELEASE = "0.40.18"
@@ -31,6 +36,9 @@ ASSET = "ollama-linux-amd64.tar.zst"
 ASSET_SHA256 = "b82649006cb5b54ed1237fa2d1a26a7f939a4fd03150033759acbff7ff315adf"
 MAC_ASSET = "Ollama.dmg"
 MAC_ASSET_SHA256 = "78880366c6ecc18891bf32eb6dd7d132938aaf55fa8bc9007503701ad6d7d1ed"
+WIN_ASSET = "ollama-windows-amd64.zip"
+WIN_ASSET_SHA256 = "ca97292ac1e9acc77fcf473bb2741fa6acd12e3798f261b419680068b7cc4c16"
+WIN_ASSET_SIZE = 1717307988
 MODEL = "qwen3:0.6b"
 MODEL_DIGEST_PREFIX = "7df6b6e09427"
 
@@ -168,13 +176,25 @@ def owned_server(root, label, report):
 
     ollama_service._spawn_ollama_serve = capture
     try:
-        started = runtime.start(timeout=60, cleanup_timeout=5)
+        if os.name == "nt":
+            started = _runtime_lifecycle._start(
+                runtime, timeout=120, cancellation=None, cleanup_timeout=5,
+                directory_context=_runtime_lifecycle._windows_start_directory,
+            )
+        else:
+            started = runtime.start(timeout=60, cleanup_timeout=5)
         report[label + "_start"] = started.disposition
         if started.failure is not None:
             report[label + "_start_failure"] = started.failure.code
         require(started.disposition == "started" and len(children) == 1,
                 "expected_new_owned_native_runtime")
-        owned = runtime.inspect_lifecycle(timeout=10)
+        if os.name == "nt":
+            owned = _runtime_lifecycle._inspect_lifecycle(
+                runtime, timeout=10, cancellation=None,
+                directory_context=_runtime_lifecycle._windows_observation_directory,
+            )
+        else:
+            owned = runtime.inspect_lifecycle(timeout=10)
         require(owned.inspection.verified_runtime is True
                 and owned.ownership.receipt_status == "matched"
                 and owned.ownership.listener_matches is True,
@@ -182,10 +202,15 @@ def owned_server(root, label, report):
         yield runtime, children[0]
     finally:
         ollama_service._spawn_ollama_serve = original_spawn
-        # Only a live direct child captured from this invocation, in the
-        # isolated session created by the existing POSIX spawn helper.
+        # Only direct children captured from this invocation. On Windows the
+        # Popen handle, not a PID lookup, authorises the test-only termination.
+        # No public lifecycle authority or general tree cleanup is inferred.
         for child in children:
-            if child.poll() is None:
+            if os.name == "nt":
+                if child.poll() is None:
+                    child.kill()
+                child.wait(timeout=10)
+            elif child.poll() is None:
                 require(os.getpgid(child.pid) == child.pid, "unexpected_child_group")
                 os.killpg(child.pid, signal.SIGTERM)
                 try:
@@ -247,13 +272,13 @@ def install_macos_dmg(artifact, install, root, report):
     return cli
 
 
-def verify_native_cli(preflight, plan, cli, mac, report):
-    """One bounded exact-version probe; allow cold macOS executable startup."""
+def verify_native_cli(preflight, plan, cli, cold_start, report):
+    """One bounded exact-version probe; allow cold signed executable startup."""
     # Observe the *same* probe, without repeating it or accepting server
     # evidence. Keep output contents private: only counts, exit status and
     # fixed pattern classifications enter the hosted log.
     actual_run = subprocess.run
-    budget = 60 if mac else 15
+    budget = 60 if cold_start else 15
 
     def observed_run(command, **kwargs):
         try:
@@ -291,8 +316,75 @@ def verify_native_cli(preflight, plan, cli, mac, report):
     require(result.status == "verified", "native_cli_unverified")
 
 
-def hosted_native_scope(system, machine, expected_mac_arch):
+def windows_zip_members(archive):
+    """Validate names/types/size before writing any member of the pinned ZIP."""
+    seen = set()
+    total = 0
+    result = []
+    for info in archive.infolist():
+        name = info.filename
+        parts = name.rstrip("/").split("/")
+        require(bool(name) and not name.startswith("/") and "\\" not in name
+                and all(part not in ("", ".", "..") and not part.endswith((" ", "."))
+                        and not PureWindowsPath(part).is_reserved()
+                        and not any(c in part for c in '<>:"|?*')
+                        for part in parts),
+                "unsafe_windows_archive_path")
+        key = tuple(part.casefold() for part in parts)
+        require(key not in seen, "duplicate_windows_archive_path")
+        seen.add(key)
+        mode = stat.S_IFMT(info.external_attr >> 16)
+        require(mode in (0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG)
+                and not info.external_attr & 0x400,
+                "unsafe_windows_archive_type")
+        total += info.file_size
+        require(total <= 8 * 1024**3, "windows_archive_too_large")
+        result.append((info, parts))
+    require(("ollama.exe",) in seen, "windows_archive_cli_missing")
+    return result
+
+
+def install_windows_zip(artifact, install, report):
+    """Use the official standalone archive, not the interactive installer."""
+    size, digest = _runtime_installation._official_asset(
+        RELEASE, WIN_ASSET, time.monotonic() + 180, CancellationToken(),
+    )
+    require((size, digest) == (WIN_ASSET_SIZE, WIN_ASSET_SHA256),
+            "pinned_release_metadata_changed")
+    require(artifact.resolve(strict=True) == artifact
+            and _runtime_installation._ordinary_file(artifact.lstat())
+            and artifact.stat().st_size == size, "windows_archive_path_or_size")
+    with artifact.open("rb") as source:
+        observed = hashlib.file_digest(source, "sha256").hexdigest()
+        require(observed == digest, "pinned_release_digest_changed")
+        source.seek(0)
+        with zipfile.ZipFile(source) as archive:
+            members = windows_zip_members(archive)
+            for info, parts in members:
+                target = install.joinpath(*parts)
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(info) as contents, target.open("xb") as output:
+                        shutil.copyfileobj(contents, output)
+    report["official_asset_sha256"] = digest
+    cli = install / "ollama.exe"
+    require(cli.is_file() and cli.resolve(strict=True) == cli,
+            "installed_cli_outside_staging")
+    verifier = runpy.run_path(str(Path(__file__).with_name("check_hosted_windows_distribution.py")))
+    verifier["verify_authenticode"](cli)
+    report["windows_cli_authenticode_valid"] = True
+    return cli
+
+
+def hosted_native_scope(system, machine, expected_mac_arch, expected_windows_arch=None):
     """Bind the report to the explicitly selected native runner architecture."""
+    if (system == "win32" and machine.upper() == "AMD64"
+            and expected_windows_arch == "AMD64" and not expected_mac_arch):
+        return "hosted_windows_x64_isolated_native_ollama"
+    if expected_windows_arch:
+        raise AcceptanceFailure("explicit_standard_hosted_architecture_mismatch")
     if system == "linux" and machine == "x86_64" and not expected_mac_arch:
         return "hosted_linux_isolated_native_ollama"
     if system == "darwin" and machine == expected_mac_arch:
@@ -308,18 +400,24 @@ def run(args, report):
     artifact = args.artifact
     temp = Path(os.environ["RUNNER_TEMP"]).resolve()
     mac = sys.platform == "darwin"
-    asset = MAC_ASSET if mac else ASSET
+    windows = sys.platform == "win32"
+    asset = WIN_ASSET if windows else (MAC_ASSET if mac else ASSET)
     expected_sha256 = MAC_ASSET_SHA256 if mac else ASSET_SHA256
     require(args.allow_native and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("MODELITO_ACCEPTANCE_RUNNER") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == "krahd/modelito",
-            "explicit_standard_hosted_posix_only")
+            "explicit_standard_hosted_only")
     machine = platform.machine()
     scope = hosted_native_scope(
         sys.platform, machine, os.environ.get("MODELITO_ACCEPTANCE_MAC_ARCH"),
+        os.environ.get("MODELITO_ACCEPTANCE_WINDOWS_ARCH"),
     )
     report["scope"] = scope
     report["architecture"] = machine
+    if windows:
+        report["not_verified"].remove("Windows")
+        report["not_verified"].extend(["Windows_public_lifecycle", "Windows_interactive_installer",
+                                       "Windows_descendant_cleanup"])
     if mac:
         other_arch = "macOS_intel" if machine == "arm64" else "macOS_arm64"
         report["not_verified"].remove("macOS")
@@ -337,24 +435,38 @@ def run(args, report):
 
     # No ambient secrets, proxy configuration, external endpoint or user store
     # reaches the Ollama child or the native runner.
+    windows_system = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "COMSPEC")
+                      if windows and key in os.environ}
     os.environ.clear()
-    cli_dir = install / ("Ollama.app/Contents/Resources" if mac else "bin")
+    cli_dir = install if windows else install / ("Ollama.app/Contents/Resources" if mac else "bin")
     os.environ.update({
         "HOME": str(home), "PATH": str(cli_dir) + ":/usr/bin:/bin:/usr/sbin",
         "TMPDIR": str(scratch), "LANG": "C.UTF-8", "OLLAMA_MODELS": str(store),
         "OLLAMA_NO_CLOUD": "1", "OLLAMA_CONTEXT_LENGTH": "2048",
         "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
     })
+    if windows:
+        require("SystemRoot" in windows_system, "windows_system_root_missing")
+        os.environ.update(windows_system)
+        system32 = str(Path(windows_system["SystemRoot"]) / "System32")
+        os.environ.update({
+            "PATH": str(cli_dir) + os.pathsep + system32,
+            "USERPROFILE": str(home), "LOCALAPPDATA": str(home), "APPDATA": str(home),
+            "TMP": str(scratch), "TEMP": str(scratch),
+        })
     preflight = RuntimeManager(endpoint=new_endpoint(), application_id="hosted-native-acceptance")
     plan = preflight.plan_installation()
-    digest = preflight.validate_installation_distribution(
-        plan, artifact=artifact, release_version=RELEASE, timeout=180,
-    )
-    require(digest == expected_sha256, "pinned_release_digest_changed")
-    report["official_asset_sha256"] = digest
+    if not windows:
+        digest = preflight.validate_installation_distribution(
+            plan, artifact=artifact, release_version=RELEASE, timeout=180,
+        )
+        require(digest == expected_sha256, "pinned_release_digest_changed")
+        report["official_asset_sha256"] = digest
     # The authenticated official archive is manually installed under a fresh
     # private directory, without sudo or upstream installer scripts.
-    if mac:
+    if windows:
+        cli = install_windows_zip(artifact, install, report)
+    elif mac:
         cli = install_macos_dmg(artifact, install, root, report)
     else:
         subprocess.run(
@@ -364,7 +476,7 @@ def run(args, report):
         )
         cli = (install / "bin" / "ollama").resolve(strict=True)
     require(cli.is_relative_to(install), "installed_cli_outside_staging")
-    verify_native_cli(preflight, plan, cli, mac, report)
+    verify_native_cli(preflight, plan, cli, mac or windows, report)
 
     # A real cancelled pull, followed by explicit reconciliation and a new
     # owned runtime; no automatic retry or claim of server-side cancellation.
@@ -420,7 +532,13 @@ def run(args, report):
             report["native_inference"] = json.loads(native_report.read_text(encoding="utf-8"))
             require(check.returncode == 0, "native_inference_acceptance_failed")
             verify_model_removal(runtime, model, store, report)
-            stopped = runtime.stop(timeout=10)
+            if windows:
+                stopped = _runtime_lifecycle._stop(
+                    runtime, timeout=10, cancellation=None,
+                    directory_context=_runtime_lifecycle._windows_observation_directory,
+                )
+            else:
+                stopped = runtime.stop(timeout=10)
             report["conservative_stop"] = stopped.disposition
             require(stopped.disposition == "ownership_unknown" and child.poll() is None,
                     "established_service_not_preserved")
@@ -448,7 +566,8 @@ def main():
             report["failure_code"] = str(exc)
         elif isinstance(exc, RuntimeOperationError):
             report["runtime_failure_code"] = exc.code
-    if report.get("macos_signature_integrity") and report.get("macos_gatekeeper_accepted"):
+    if (report.get("macos_signature_integrity") and report.get("macos_gatekeeper_accepted")
+            or report.get("windows_cli_authenticode_valid")):
         report["not_verified"].remove("OS_signature")
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["result"] == "passed" else 1

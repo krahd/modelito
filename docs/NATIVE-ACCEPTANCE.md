@@ -169,3 +169,21 @@ installer is executed and no trust setting changes. This verifies only the
 staged installer and OS signature acceptance, not SmartScreen, interactive
 installation, installed CLI provenance, upgrade or Windows runtime ownership.
 The exact native and ordinary CI must pass; fixture results alone are not acceptance.
+
+ 
+[Exact Windows distribution job 146499353172](https://github.com/krahd/modelito/actions/runs/47780898296/job/146499353172)
+passed pinned installer digest and native Authenticode. Seven ordinary PR jobs
+passed; #76 merged with identical tested Git tree.
+
+## Disposable public hosted Windows standalone runtime candidate
+
+The separate Windows x64 workflow explicitly selects the official standalone
+v0.40.18 `ollama-windows-amd64.zip` (SHA-256 `ca97292ac1e9acc77fcf473bb2741fa6acd12e3798f261b419680068b7cc4c16`).
+The existing official release metadata helper and pinned hash bind the bytes;
+strict member validation and exclusive extraction precede native CLI signature
+and same-plan exact version verification. The same native inference, download,
+store and removal harness then calls the existing internal Windows private
+lifecycle candidate, never the gated public Windows start/stop path.
+Only captured direct Popen handles are eligible for teardown; no descendant
+or general shutdown authority, SmartScreen, interactive installation or
+upgrade is claimed. Native execution and exact-head CI remain required.

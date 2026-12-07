@@ -277,3 +277,62 @@ def test_hosted_native_scope_rejects_unselected_or_unsupported_architecture(
 ):
     with pytest.raises(hosted.AcceptanceFailure, match="explicit_standard_hosted_architecture_mismatch"):
         hosted.hosted_native_scope(system, machine, expected)
+
+ 
+@pytest.mark.parametrize("system,machine,selected,valid", [
+    ("win32", "AMD64", "AMD64", True),
+    ("win32", "ARM64", "AMD64", False),
+    ("win32", "AMD64", None, False),
+    ("linux", "x86_64", "AMD64", False),
+])
+def test_windows_explicit_architecture_gate(system, machine, selected, valid):
+    if valid:
+        assert hosted.hosted_native_scope(system, machine, None, selected) == (
+            "hosted_windows_x64_isolated_native_ollama"
+        )
+    else:
+        with pytest.raises(hosted.AcceptanceFailure):
+            hosted.hosted_native_scope(system, machine, None, selected)
+
+
+@pytest.mark.parametrize("bad", ["../outside", "/absolute", "C:/outside", "a\\b",
+                                  "CON", "file:stream", "a/../b", "file."])
+def test_windows_zip_rejects_unsafe_names(tmp_path, bad):
+    import zipfile
+
+    archive = tmp_path / "archive.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("ollama.exe", b"fixture")
+        output.writestr(bad, b"fixture")
+    with zipfile.ZipFile(archive) as source, pytest.raises(hosted.AcceptanceFailure):
+        hosted.windows_zip_members(source)
+
+
+def test_windows_zip_rejects_case_collision_and_symlink(tmp_path):
+    import stat
+    import zipfile
+
+    archive = tmp_path / "archive.zip"
+    for second in ("OLLAMA.EXE", "link"):
+        with zipfile.ZipFile(archive, "w") as output:
+            output.writestr("ollama.exe", b"fixture")
+            info = zipfile.ZipInfo(second)
+            if second == "link":
+                info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+            output.writestr(info, b"fixture")
+        with zipfile.ZipFile(archive) as source, pytest.raises(hosted.AcceptanceFailure):
+            hosted.windows_zip_members(source)
+
+
+def test_windows_zip_valid_member_plan(tmp_path):
+    import zipfile
+
+    archive = tmp_path / "archive.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("ollama.exe", b"fixture")
+        output.writestr("lib/ollama/runner.exe", b"fixture")
+    with zipfile.ZipFile(archive) as source:
+        assert [parts for _, parts in hosted.windows_zip_members(source)] == [
+            ["ollama.exe"], ["lib", "ollama", "runner.exe"],
+        ]

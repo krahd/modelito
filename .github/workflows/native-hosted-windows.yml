@@ -1,0 +1,79 @@
+name: Native Ollama — isolated public hosted Windows
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-hosted-windows.yml'
+      - 'scripts/check_hosted_native_ollama.py'
+  workflow_dispatch:
+    inputs:
+      allow_native:
+        description: 'Allow official standalone archive and qwen3:0.6b download on a disposable public hosted Windows runner'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-hosted-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-windows:
+    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/hosted-native-windows-ollama-20261207')) }}
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Confirm disposable standard hosted x64 runner
+        env:
+          ACCEPTANCE_RUNNER: ${{ runner.environment }}
+        run: |
+          if ($env:ACCEPTANCE_RUNNER -ne 'github-hosted' -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+            throw 'Expected standard hosted Windows x64'
+          }
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+      - name: Build and verify exact installed Modelito wheel
+        run: |
+          python -m pip install build twine
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m build --outdir "$env:RUNNER_TEMP/modelito-native-dist"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $files = @(Get-ChildItem "$env:RUNNER_TEMP/modelito-native-dist" -File)
+          python -m twine check @($files.FullName)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m venv "$env:RUNNER_TEMP/modelito-native-venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $venv = "$env:RUNNER_TEMP/modelito-native-venv/Scripts/python.exe"
+          $wheels = @(Get-ChildItem "$env:RUNNER_TEMP/modelito-native-dist" -Filter '*.whl')
+          if ($wheels.Count -ne 1) { throw 'Expected exactly one wheel' }
+          & $venv -m pip install --no-deps $wheels[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $venv -m pip install psutil
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $venv -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $venv -I scripts/check_built_package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Download exact official standalone Windows archive
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'modelito-native-release'
+          New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+          curl.exe --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 600 --max-filesize 1717307988 'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-windows-amd64.zip' --output (Join-Path $stage 'ollama-windows-amd64.zip')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise real native Ollama in a private disposable store
+        env:
+          MODELITO_ACCEPTANCE_RUNNER: ${{ runner.environment }}
+          MODELITO_ACCEPTANCE_WINDOWS_ARCH: AMD64
+        run: |
+          $temp = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
+          & "$temp/modelito-native-venv/Scripts/python.exe" -I scripts/check_hosted_native_ollama.py --allow-native --root (Join-Path $temp 'modelito-native-acceptance') --artifact (Join-Path $temp 'modelito-native-release/ollama-windows-amd64.zip')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
