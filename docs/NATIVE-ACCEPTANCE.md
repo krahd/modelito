@@ -187,3 +187,14 @@ lifecycle candidate, never the gated public Windows start/stop path.
 Only captured direct Popen handles are eligible for teardown; no descendant
 or general shutdown authority, SmartScreen, interactive installation or
 upgrade is claimed. Native execution and exact-head CI remain required.
+
+
+[Actual Windows native job 146534431855](https://github.com/krahd/modelito/actions/runs/47791451836/job/146534431855)
+passed the above sequence with Ollama 0.40.18 and qwen3:0.6b. All seven applicable
+ordinary PR jobs passed; #77 merged with identical tested tree. The next
+Windows-only candidate extends the same harness with real same-endpoint
+attachment without launch, foreign-owner preservation, dead foreign receipt
+refusal, same-app restart with new receipt and observed already-stopped status.
+The test terminates only its own captured direct children; no public shutdown
+authority or descendant cleanup is claimed. Exact-head native and ordinary CI
+remain required.

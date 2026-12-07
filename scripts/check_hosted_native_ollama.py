@@ -160,12 +160,13 @@ def new_endpoint():
 
 
 @contextmanager
-def owned_server(root, label, report):
+def owned_server(root, label, report, *, runtime=None):
     """Track the actual existing launch helper's owned Popen solely for cleanup."""
-    runtime = RuntimeManager(
-        endpoint=new_endpoint(), application_id="hosted-native-acceptance",
-        state_dir=root / label,
-    )
+    if runtime is None:
+        runtime = RuntimeManager(
+            endpoint=new_endpoint(), application_id="hosted-native-acceptance",
+            state_dir=root / label,
+        )
     original_spawn = ollama_service._spawn_ollama_serve
     children = []
 
@@ -221,6 +222,83 @@ def owned_server(root, label, report):
                     os.killpg(child.pid, signal.SIGKILL)
                     child.wait(timeout=5)
             report[label + "_owned_child_exited"] = child.poll() is not None
+
+
+def verify_windows_restart(root, report):
+    """Real same-endpoint attachment and stale-receipt acceptance, not shutdown authority."""
+    manager = RuntimeManager(
+        endpoint=new_endpoint(), application_id="hosted-native-acceptance",
+        state_dir=root / "windows-restart",
+    )
+    foreign = RuntimeManager(
+        endpoint=manager.endpoint, application_id="hosted-native-other-owner",
+        state_dir=manager.state_dir,
+    )
+    evidence = {}
+
+    def start(target):
+        return _runtime_lifecycle._start(
+            target, timeout=120, cancellation=None, cleanup_timeout=5,
+            directory_context=_runtime_lifecycle._windows_start_directory,
+        )
+
+    def inspect(target):
+        return _runtime_lifecycle._inspect_lifecycle(
+            target, timeout=10, cancellation=None,
+            directory_context=_runtime_lifecycle._windows_observation_directory,
+        )
+
+    def stop(target):
+        return _runtime_lifecycle._stop(
+            target, timeout=10, cancellation=None,
+            directory_context=_runtime_lifecycle._windows_observation_directory,
+        )
+
+    with owned_server(root, "windows_initial", report, runtime=manager) as (_, child):
+        original = inspect(manager).ownership
+        require(original.receipt_status == "matched" and original.receipt is not None
+                and original.receipt.pid == child.pid, "windows_initial_receipt_unverified")
+        # Attach must not even invoke the spawn helper. Preserve the exact receipt.
+        with patch.object(ollama_service, "_spawn_ollama_serve") as spawn:
+            for target, expected in ((manager, "matched"), (foreign, "foreign")):
+                attached = start(target)
+                require(attached.disposition == "attached" and attached.ownership is not None
+                        and attached.ownership.receipt_status == expected
+                        and attached.ownership.receipt == original.receipt
+                        and child.poll() is None, "windows_attachment_unverified")
+            require(not spawn.called, "windows_attachment_spawned")
+        evidence["same_and_foreign_attach_without_spawn"] = True
+        refused = stop(foreign)
+        require(refused.disposition == "external_left_running" and child.poll() is None
+                and inspect(manager).ownership.receipt == original.receipt,
+                "windows_foreign_stop_not_preserved")
+        evidence["foreign_stop_preserved"] = True
+
+    stale = inspect(manager).ownership
+    require(stale.receipt_status == "stale" and stale.process_running is False
+            and stale.receipt == original.receipt, "windows_stale_receipt_unverified")
+    with patch.object(ollama_service, "_spawn_ollama_serve") as spawn:
+        refused = start(foreign)
+        require(refused.disposition == "failed" and refused.failure is not None
+                and refused.failure.code == "existing_process" and not spawn.called,
+                "windows_foreign_stale_start_not_refused")
+    require(inspect(manager).ownership.receipt == original.receipt,
+            "windows_foreign_stale_receipt_changed")
+    evidence["foreign_stale_receipt_preserved"] = True
+
+    with owned_server(root, "windows_restarted", report, runtime=manager) as (_, child):
+        current = inspect(manager).ownership
+        require(current.receipt_status == "matched" and current.receipt is not None
+                and current.receipt.pid == child.pid
+                and current.receipt.operation_id != original.receipt.operation_id
+                and current.listener_matches is True and child.poll() is None,
+                "windows_restart_receipt_unverified")
+        evidence["same_endpoint_new_receipt"] = True
+    stopped = stop(manager)
+    require(stopped.disposition == "already_stopped",
+            "windows_post_exit_stop_unverified")
+    evidence["observed_already_stopped"] = True
+    report["windows_restart"] = evidence
 
 
 def install_macos_dmg(artifact, install, root, report):
@@ -542,6 +620,8 @@ def run(args, report):
             report["conservative_stop"] = stopped.disposition
             require(stopped.disposition == "ownership_unknown" and child.poll() is None,
                     "established_service_not_preserved")
+    if windows:
+        verify_windows_restart(root, report)
     report["result"] = "passed"
 
 
