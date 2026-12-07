@@ -182,11 +182,16 @@ v0.40.18 `ollama-windows-amd64.zip` (SHA-256 `ca97292ac1e9acc77fcf473bb2741fa6ac
 The existing official release metadata helper and pinned hash bind the bytes;
 strict member validation and exclusive extraction precede native CLI signature
 and same-plan exact version verification. The same native inference, download,
-store and removal harness then calls the existing internal Windows private
-lifecycle candidate, never the gated public Windows start/stop path.
-Only captured direct Popen handles are eligible for teardown; no descendant
-or general shutdown authority, SmartScreen, interactive installation or
-upgrade is claimed. Native execution and exact-head CI remain required.
+store and removal harness historically called the internal Windows
+private-lifecycle candidate in PRs #77–79. The new unreleased public-routing
+candidate replaces those private calls with explicit RuntimeManager
+start/inspection/stop, preserving identical process identity, ACL/receipt
+and foreign-owner requirements. Public stop remains an assessment and
+never signals an established process. Only captured test-owned direct
+Popen handles are eligible for harness teardown; no general descendant
+or established-service shutdown authority, SmartScreen, interactive
+installation or upgrade is claimed. The new public route requires its
+own exact-head native execution and normal CI before integration.
 
 
 [Actual Windows native job 146534431855](https://github.com/krahd/modelito/actions/runs/47791451836/job/146534431855)

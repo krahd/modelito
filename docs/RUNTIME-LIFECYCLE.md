@@ -18,12 +18,17 @@ established process, including a process with a fully matching receipt. It
 reports why the service was preserved or, when both process and endpoint
 evidence permit it, that the recorded process is already stopped.
 
-Process creation currently requires the private POSIX state capability.
-Windows returns `unsupported_permissions` because POSIX mode bits do not prove
-a private Windows ACL. A dedicated ACL implementation and native Windows
-validation remain separate work. This is not a complete portable lifecycle
-release. Ordinary HTTP inspection, inventory, downloads and preparation remain
-available independently of this process capability.
+The unreleased source now dispatches the same explicit `RuntimeManager.start()`,
+`inspect_ownership()`, `inspect_lifecycle()` and conservative `stop()` APIs to
+native Windows private-handle operations when running on Windows. The backend
+requires a verified owner-only protected NTFS ACL and rejects unsafe, unknown
+or unopenable roots without falling back to POSIX mode bits or ordinary
+path-based receipt mutation. Start remains opt-in, never installs Ollama
+and launches at most one newly verified direct child. Stop never signals an
+established process, on Windows or POSIX. This is a source candidate, not the
+published package, an end-user first-run installation or general shutdown
+authority. Ordinary HTTP inspection, downloads and preparation remain
+available independently of process ownership.
 
 An internal Windows start-composition candidate exercises the same start path
 with a held NTFS root, native participating lock, bounded receipt read and
@@ -36,15 +41,22 @@ check, exact bytes/object identity comparison, and explicit namespace absence.
 Foreign, live, reused or uncertain receipts block launch. If retirement succeeds
 but a later launch fails, the dead receipt is not recreated. Native filesystem
 tests use synthetic process identities and a loopback response, not a real
-Ollama child. Public Windows start/inspect/stop remain gated; native Ollama/GUI
-acceptance and OS-call timing remain open.
+Ollama child. The previously internal Windows implementation is now selected by the
+explicit public RuntimeManager methods in the unreleased source. Real
+Windows Ollama, restart, foreign-owner preservation and cancellation
+acceptance on isolated hosted Windows x64 exist through PRs #77–79; the
+same paths are exercised through the public methods by this candidate's
+gated native runner. End-user GUI, installer/update, general descendant
+termination and public-release acceptance remain separate.
 
 A separate internal Windows observation candidate opens the existing root with
 read-only directory access, never initialises state or acquires a lock, and
 uses the same ownership, direct lifecycle inspection and conservative stop
 assessment paths. Only a native missing-name observation is treated as absence;
 unsafe or unknown state remains a failure. Stop assessment never signals a
-process or retires a receipt. The public Windows capability gate is unchanged.
+process or retires a receipt. Read-only Windows inspection is now routed through the native handle,
+without creating a root, lock or receipt. Unsupported permissions,
+foreign owners and uncertain evidence continue to fail conservatively.
 
 A native process-evidence test candidate additionally exercises the shared detached
 launcher and real Windows process/listener identity against a disposable Python

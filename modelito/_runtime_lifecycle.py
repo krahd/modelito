@@ -65,7 +65,7 @@ _MESSAGES = {
     ),
     "unsupported_permissions": (
         "Private lifecycle state cannot be verified on this platform.",
-        "Manage the service externally; Windows ACL support requires a separate capability and native validation.",
+        "Manage the service externally if private native state cannot be established.",
     ),
     "private_state": (
         "The lifecycle state directory or file is not private and usable.",
@@ -282,7 +282,7 @@ class _WindowsLifecycleState:
 
 @contextmanager
 def _windows_start_directory(manager, *, create=False):
-    """Internal candidate only; the public platform gate is unchanged."""
+    """Create a verified private Windows root for an explicit start."""
     if os.name != "nt" or create is not True:
         _raise("unsupported_permissions")
     with open_windows_private_root(str(manager.state_dir), initialize=True) as (handle, _):
@@ -291,7 +291,7 @@ def _windows_start_directory(manager, *, create=False):
 
 @contextmanager
 def _windows_observation_directory(manager, *, create=False):
-    """Read-only native candidate; absence is distinct from an unsafe root."""
+    """Observe a private Windows root; absence differs from unsafe state."""
     if os.name != "nt" or create is not False:
         _raise("unsupported_permissions")
     with ExitStack() as stack:
@@ -509,7 +509,7 @@ def _observe(manager, directory, resolved, deadline, token, *, actual_peer=None,
 
 def inspect_ownership(manager: RuntimeManager, *, timeout, cancellation):
     return _inspect_ownership(manager, timeout=timeout, cancellation=cancellation,
-                             directory_context=_directory)
+                             directory_context=_windows_observation_directory if os.name == "nt" else _directory)
 
 
 def _inspect_ownership(manager: RuntimeManager, *, timeout, cancellation, directory_context):
@@ -530,7 +530,7 @@ def _inspect_ownership(manager: RuntimeManager, *, timeout, cancellation, direct
 
 def inspect_lifecycle(manager: RuntimeManager, *, timeout, cancellation):
     return _inspect_lifecycle(manager, timeout=timeout, cancellation=cancellation,
-                             directory_context=_directory)
+                             directory_context=_windows_observation_directory if os.name == "nt" else _directory)
 
 
 def _inspect_lifecycle(manager: RuntimeManager, *, timeout, cancellation, directory_context):
@@ -719,7 +719,7 @@ def _cleanup(child, process, receipt, timeout):
 
 def start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout):
     return _start(manager, timeout=timeout, cancellation=cancellation,
-                  cleanup_timeout=cleanup_timeout, directory_context=_directory)
+                  cleanup_timeout=cleanup_timeout, directory_context=_windows_start_directory if os.name == "nt" else _directory)
 
 
 def _start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout, directory_context):
@@ -863,7 +863,7 @@ def _start(manager: RuntimeManager, *, timeout, cancellation, cleanup_timeout, d
 
 def stop(manager: RuntimeManager, *, timeout, cancellation):
     return _stop(manager, timeout=timeout, cancellation=cancellation,
-                directory_context=_directory)
+                directory_context=_windows_observation_directory if os.name == "nt" else _directory)
 
 
 def _stop(manager: RuntimeManager, *, timeout, cancellation, directory_context):
