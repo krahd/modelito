@@ -202,12 +202,33 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
+class _AllowlistedHTTPSRedirect(HTTPRedirectHandler):
+    """Check each HTTPS release redirect before a new network request."""
+
+    def __init__(self, hosts: frozenset[str]):
+        self._hosts = hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not isinstance(newurl, str) or any(
+            ord(char) < 33 or ord(char) == 127 for char in newurl
+        ):
+            raise ValueError("Invalid distribution redirect")
+        target = urlsplit(newurl)
+        if (
+            target.scheme != "https" or target.hostname not in self._hosts
+            or target.username is not None or target.password is not None
+            or target.port not in (None, 443)
+        ):
+            raise ValueError("Distribution redirect is outside trusted HTTPS origins")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 
 @contextmanager
 def urlopen(
     url, timeout=60.0, *, cancellation=None, follow_redirects=True,
     use_proxies=True, resolved_addresses=None, on_connection=None,
-    strict_ndjson=False,
+    strict_ndjson=False, allowed_redirect_hosts: frozenset[str] | None = None,
 ):
     """Open one request with a total deadline and optional cancellation.
 
@@ -225,6 +246,23 @@ def urlopen(
             raise ValueError("Request outside the accepted direct origin")
         use_proxies = False
         follow_redirects = False
+    if allowed_redirect_hosts is not None:
+        if (
+            not isinstance(allowed_redirect_hosts, frozenset)
+            or not allowed_redirect_hosts
+            or any(not isinstance(host, str) or host != host.lower()
+                   for host in allowed_redirect_hosts)
+            or follow_redirects is not True or use_proxies is not False
+            or resolved_addresses is not None
+        ):
+            raise ValueError("Strict release redirects require direct HTTPS transport")
+        initial = urlsplit(url if isinstance(url, str) else url.full_url)
+        if (
+            initial.scheme != "https" or initial.hostname not in allowed_redirect_hosts
+            or initial.username is not None or initial.password is not None
+            or initial.port not in (None, 443)
+        ):
+            raise ValueError("Distribution request is outside trusted HTTPS origins")
     if resolved_addresses is not None and (
         not isinstance(resolved_addresses, _ResolvedAddresses)
         or use_proxies is not False
@@ -554,6 +592,8 @@ def urlopen(
         ]
         if not follow_redirects:
             handlers.append(_NoRedirect())
+        elif allowed_redirect_hosts is not None:
+            handlers.append(_AllowlistedHTTPSRedirect(allowed_redirect_hosts))
         with build_opener(*handlers).open(url, timeout=timeout) as response:
             yield response
             remaining()
