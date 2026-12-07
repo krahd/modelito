@@ -1,4 +1,4 @@
-name: Native Ollama — isolated public hosted macOS Intel
+name: Native Ollama — isolated public hosted macOS
 on:
   pull_request:
     paths:
@@ -7,10 +7,17 @@ on:
   workflow_dispatch:
     inputs:
       allow_native:
-        description: 'Allow real official archive and qwen3:0.6b download on a disposable public hosted macOS Intel runner'
+        description: 'Allow real official archive and qwen3:0.6b download on a disposable public hosted macOS runner'
         type: boolean
         required: true
         default: false
+      architecture:
+        description: 'Select the native macOS architecture'
+        type: choice
+        options:
+          - intel
+          - arm64
+        default: intel
 
 permissions:
   contents: read
@@ -21,14 +28,17 @@ concurrency:
 
 jobs:
   native-macos:
-    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/hosted-native-ollama-macos-20261207')) }}
-    runs-on: macos-15-intel
+    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/hosted-native-ollama-macos-20261207' || github.head_ref == 'test/hosted-native-ollama-macos-arm64-20261207'))) }}
+    runs-on: ${{ (github.head_ref == 'test/hosted-native-ollama-macos-arm64-20261207' || inputs.architecture == 'arm64') && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 40
     steps:
       - name: Confirm disposable standard hosted runner
         env:
           ACCEPTANCE_RUNNER: ${{ runner.environment }}
-        run: test "$ACCEPTANCE_RUNNER" = github-hosted
+          EXPECTED_MAC_ARCH: ${{ (github.head_ref == 'test/hosted-native-ollama-macos-arm64-20261207' || inputs.architecture == 'arm64') && 'arm64' || 'x86_64' }}
+        run: |
+          test "$ACCEPTANCE_RUNNER" = github-hosted
+          test "$(uname -m)" = "$EXPECTED_MAC_ARCH"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           persist-credentials: false
@@ -55,6 +65,7 @@ jobs:
       - name: Exercise real native Ollama in a private disposable store
         env:
           MODELITO_ACCEPTANCE_RUNNER: ${{ runner.environment }}
+          MODELITO_ACCEPTANCE_MAC_ARCH: ${{ (github.head_ref == 'test/hosted-native-ollama-macos-arm64-20261207' || inputs.architecture == 'arm64') && 'arm64' || 'x86_64' }}
         run: |
           temp="$(cd "$RUNNER_TEMP" && pwd -P)"
           "$RUNNER_TEMP/modelito-native-venv/bin/python" -I scripts/check_hosted_native_ollama.py \

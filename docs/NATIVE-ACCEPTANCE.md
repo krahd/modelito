@@ -115,11 +115,15 @@ The report is printed to the run log; no model, executable or generated
 answer text is uploaded.
 
 
-## Disposable public hosted macOS Intel candidate
+## Disposable public hosted macOS acceptance
 
-The separately gated `Native Ollama — isolated public hosted macOS Intel`
-workflow reuses the existing native harness on the standard public
-`macos-15-intel` runner. It uses the exact official v0.40.18
+The separately gated `Native Ollama — isolated public hosted macOS`
+workflow reuses the existing native harness on standard public
+`macos-15-intel` or `macos-15` runners. Manual dispatch selects one
+architecture explicitly (Intel by default); the dedicated arm64 branch
+selects Apple Silicon. Both shell architecture and native Python architecture
+must match the selected runner; mismatch fails before staging or execution.
+Linux remains x86_64-only with no macOS selection. It uses the exact official v0.40.18
 [DMG](https://github.com/ollama/ollama/releases/expanded_assets/v0.40.18),
 whose pinned SHA-256 is
 `78880366c6ecc18891bf32eb6dd7d132938aaf55fa8bc9007503701ad6d7d1ed`.
@@ -138,9 +142,14 @@ trust-policy change, version relaxation or inferred acceptance is permitted.
 Timeout evidence records only the bounded budget and failure classification.
 The same explicit resume, private model store, cancelled/complete pull,
 typed/legacy inference, inventory and removal checks follow. Any unavailable
-OS trust or process ownership evidence fails closed; no native result is
-claimed until the exact hosted run passes. This is Intel VM evidence only,
-not Apple Silicon, physical hardware, GUI first-run or upgrade acceptance.
+OS trust or process ownership evidence fails closed. The [exact Intel job
+146441098086](https://github.com/krahd/modelito/actions/runs/47762829835/job/146441098086)
+passed the entire sequence, including the cold CLI probe, four typed routes,
+legacy inference, model removal and owned-child exits. PR #74 is integrated
+at `9719a07989885b151db3a0fb9fe51131b3eb915d`; seven ordinary PR jobs passed.
+Apple Silicon is a separately gated candidate, not a result inferred from
+Intel. Neither VM establishes physical hardware, GUI first-run or upgrade
+acceptance.
 Fixture regressions exercise the command sequence and refusals, not macOS
 itself. Standard public hosted runners are free; no secrets or artefact
 uploads are used.

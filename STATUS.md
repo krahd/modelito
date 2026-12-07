@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 03:17
+Last updated: 2026-12-07 04:21
 
 ## Project purpose
 
@@ -125,8 +125,7 @@ mounts read-only, copies the app privately, detaches, verifies app/CLI
 signatures and affirmative enabled Gatekeeper assessment, and exercises
 same-plan CLI resume and the existing native runtime acceptance. Four
 fixture regressions cover sequence, copy-failure detach, rejection and
-disabled assessment. The first exact-head run (job 146418481079) passed official DMG digest, strict app/CLI signatures and enabled affirmative Gatekeeper, but the single 15-second isolated CLI version probe timed out before runtime startup. All seven applicable ordinary checks passed. The bounded follow-up gives the macOS cold CLI launch 60 seconds (Linux unchanged at 15), retains the same one-attempt exact-version and fail-closed contract, and records content-free timeout evidence. Four additional fixture cases check both platform budgets and timeout refusal. Fresh native and ordinary exact-head CI are required;
-no Apple Silicon, GUI, system-wide installation or update claim.
+disabled assessment. The first exact-head run (job 146418481079) passed official DMG digest, strict app/CLI signatures and enabled affirmative Gatekeeper, but the single 15-second isolated CLI version probe timed out before runtime startup. All seven applicable ordinary checks passed. The bounded follow-up gives the macOS cold CLI launch 60 seconds (Linux unchanged at 15), retains the same one-attempt exact-version and fail-closed contract, and records content-free timeout evidence. Four additional fixture cases check both platform budgets and timeout refusal. The [exact Intel native job](https://github.com/krahd/modelito/actions/runs/47762829835/job/146441098086) passed all acceptance checks on the bounded follow-up; all seven applicable ordinary PR jobs passed, and #74 merged at `9719a07989885b151db3a0fb9fe51131b3eb915d` with exact changed-blob parity. The timeout cause remains unknown; post-merge CI must still be checked. The Apple Silicon candidate reuses the same verified DMG and harness on the standard public `macos-15` runner, with explicit selected architecture and fail-closed shell/Python architecture matching. Eleven parameterised scope regressions retain Linux x86_64, distinguish Intel and arm64, and reject mismatches or unsupported platforms. Native arm64 and ordinary exact-head CI remain required; no GUI, system-wide installation or update claim.
 
 The migration is additive until verified replacements are activated and the
 superseded implementations are removed from BatLLM. Its ordinary download A4
@@ -692,4 +691,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 03:17
+Last updated: 2026-12-07 04:21

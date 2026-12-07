@@ -251,3 +251,29 @@ def test_native_cli_single_bounded_probe(tmp_path, monkeypatch, mac, budget, tim
         assert report["cli_probe_evidence"]["expected_client_lines"] == 1
         assert report["cli_probe_evidence"]["timeout_seconds"] == budget
     assert calls == [([str(cli), "--version"], {"timeout": budget})]
+
+
+@pytest.mark.parametrize(("system", "machine", "expected", "scope"), [
+    ("linux", "x86_64", None, "hosted_linux_isolated_native_ollama"),
+    ("darwin", "x86_64", "x86_64", "hosted_macos_intel_isolated_native_ollama"),
+    ("darwin", "arm64", "arm64", "hosted_macos_arm64_isolated_native_ollama"),
+])
+def test_hosted_native_scope_binds_selected_architecture(system, machine, expected, scope):
+    assert hosted.hosted_native_scope(system, machine, expected) == scope
+
+
+@pytest.mark.parametrize(("system", "machine", "expected"), [
+    ("linux", "arm64", None),
+    ("linux", "x86_64", "arm64"),
+    ("darwin", "x86_64", "arm64"),
+    ("darwin", "arm64", "x86_64"),
+    ("darwin", "arm64", None),
+    ("darwin", "x86_64", None),
+    ("darwin", "unknown", "unknown"),
+    ("win32", "x86_64", None),
+])
+def test_hosted_native_scope_rejects_unselected_or_unsupported_architecture(
+    system, machine, expected,
+):
+    with pytest.raises(hosted.AcceptanceFailure, match="explicit_standard_hosted_architecture_mismatch"):
+        hosted.hosted_native_scope(system, machine, expected)
