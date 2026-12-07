@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 00:13
+Last updated: 2026-12-07 02:18
 
 ## Project purpose
 
@@ -112,8 +112,21 @@ remain unverified. BatLLM #108 integrated explicit staged distribution checks
 in both interfaces at `592a173fd1bc8eb1828b339b71478135d7ee37c5`;
 all post-merge workflows succeeded. The next isolated Linux acceptance
 candidate extends the actual runtime test to confirmed unload and delete with
-running/stale-target refusal and exact observed store absence. New fixture
-guards and exact-head native and ordinary CI remain required.
+running/stale-target refusal and exact observed store absence. PR #73 merged
+at `5a6b57fcfd318d9c7cf4c44946c44d37e50554f2`; all seven applicable PR
+checks and eight main checks passed. [Real Linux job](https://github.com/krahd/modelito/actions/runs/47741238505/job/146372664320)
+confirmed running/stale-digest refusals, unload preserving the installed
+manifest, and deletion with empty inventories and absent exact named manifest.
+Reclaimed bytes and server-side cancellation remain unknown.
+
+The next native acceptance candidate reuses that harness on an isolated
+standard public macOS Intel VM. It verifies the official v0.40.18 DMG,
+mounts read-only, copies the app privately, detaches, verifies app/CLI
+signatures and affirmative enabled Gatekeeper assessment, and exercises
+same-plan CLI resume and the existing native runtime acceptance. Four
+fixture regressions cover sequence, copy-failure detach, rejection and
+disabled assessment. Native macOS and ordinary exact-head CI are pending;
+no Apple Silicon, GUI, system-wide installation or update claim.
 
 The migration is additive until verified replacements are activated and the
 superseded implementations are removed from BatLLM. Its ordinary download A4
@@ -679,4 +692,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 00:13
+Last updated: 2026-12-07 02:18
