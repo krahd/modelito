@@ -459,7 +459,6 @@ def download_installation_distribution(
 
     temporary = None
     identity = None
-    published = False
     try:
         fd, location = tempfile.mkstemp(
             prefix=".modelito-ollama-", suffix=".partial", dir=str(directory),
@@ -467,6 +466,8 @@ def download_installation_distribution(
         temporary = Path(location)
         stat_open = os.fstat(fd)
         identity = (stat_open.st_dev, stat_open.st_ino)
+        if not all(identity) or not _ordinary_file(stat_open):
+            raise _distribution_error("distribution_path")
         digest = hashlib.sha256()
         transferred = 0
         with os.fdopen(fd, "wb") as output:
@@ -515,7 +516,6 @@ def download_installation_distribution(
         # created while the download was in flight; unlike os.replace it
         # cannot erase a prior installer or a completed user download.
         os.link(temporary, target, follow_symlinks=False)
-        published = True
         temporary.unlink()
         temporary = None
         if (
@@ -523,7 +523,6 @@ def download_installation_distribution(
             or (target.stat().st_dev, target.stat().st_ino) != identity
         ):
             raise _distribution_error("distribution_changed")
-        _remaining(deadline, token)
         return expected
     except (RuntimeCancelledError, RuntimeOperationError):
         raise
