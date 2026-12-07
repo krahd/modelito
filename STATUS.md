@@ -98,7 +98,8 @@ The unreleased native installer-handoff candidate adds
 `RuntimeManager.handoff_installation_distribution()`, callable only after
 explicit user approval of a concrete verified official asset. Windows requires
 native Authenticode trust plus a second byte/identity verification before
-opening the installer through the normal ShellExecute flow; macOS opens the
+handoff via a fixed native PowerShell Start-Process command with scrubbed
+ambient credentials; macOS opens the
 exact verified DMG with LaunchServices without executing a shell script.
 Both return the unchanged `awaiting_user` plan, never an installed state.
 Linux archive execution/extraction is rejected. Native interactive OS
