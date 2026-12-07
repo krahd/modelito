@@ -4,7 +4,11 @@ import importlib.util
 import os
 from pathlib import Path
 
+from unittest.mock import Mock
+
 import pytest
+
+from modelito.runtime import InstalledModel, RuntimeOperationError
 
 
 spec = importlib.util.spec_from_file_location(
@@ -72,3 +76,45 @@ def test_authoritative_v2_rejects_redirected_identical_blob(store_layout):
 def test_rejects_invalid_digest_before_store_access(tmp_path):
     with pytest.raises(hosted.AcceptanceFailure, match="serving_store_digest_invalid"):
         hosted.verify_serving_store_manifest(tmp_path, "../not-a-digest")
+
+
+def test_removal_refuses_nonprivate_inventory(store_layout):
+    store, named, blob, _, digest = store_layout
+    named.write_bytes(blob.read_bytes())
+    model = InstalledModel(hosted.MODEL, digest)
+    runtime = Mock()
+    runtime.list_models.return_value = (model, InstalledModel("other:latest", "other"))
+    with pytest.raises(hosted.AcceptanceFailure, match="removal_inventory_not_private"):
+        hosted.verify_model_removal(runtime, model, store, {})
+    runtime.prepare.assert_not_called()
+    runtime.unload.assert_not_called()
+    runtime.delete.assert_not_called()
+
+
+def test_removal_stops_if_running_delete_not_refused(store_layout):
+    store, named, blob, _, digest = store_layout
+    named.write_bytes(blob.read_bytes())
+    model = InstalledModel(hosted.MODEL, digest)
+    runtime = Mock()
+    runtime.list_models.return_value = (model,)
+    runtime.prepare.return_value.installed_model = model
+    runtime.list_running_models.return_value = (model,)
+    with pytest.raises(hosted.AcceptanceFailure, match="running_delete_not_refused"):
+        hosted.verify_model_removal(runtime, model, store, {})
+    runtime.unload.assert_not_called()
+    runtime.delete.assert_called_once_with(hosted.MODEL, expected_digest=digest,
+                                           confirm_shared=True, timeout=30)
+
+
+def test_removal_stops_on_wrong_running_delete_failure(store_layout):
+    store, named, blob, _, digest = store_layout
+    named.write_bytes(blob.read_bytes())
+    model = InstalledModel(hosted.MODEL, digest)
+    runtime = Mock()
+    runtime.list_models.return_value = (model,)
+    runtime.prepare.return_value.installed_model = model
+    runtime.list_running_models.return_value = (model,)
+    runtime.delete.side_effect = RuntimeOperationError("fixture", code="target_changed")
+    with pytest.raises(hosted.AcceptanceFailure, match="running_delete_wrong_failure"):
+        hosted.verify_model_removal(runtime, model, store, {})
+    runtime.unload.assert_not_called()

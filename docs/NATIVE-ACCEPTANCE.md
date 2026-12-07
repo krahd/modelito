@@ -102,7 +102,11 @@ and [manifest storage](https://github.com/ollama/ollama/blob/v0.40.18/manifest/m
 It is an isolated-store observation, not atomic model identity. The test-owned process
 handle is captured only for bounded cleanup, never to infer exclusive
 authority for ordinary callers. The regular library stop must preserve
-the established service.
+the established service. The follow-up candidate additionally exercises native
+running-target and stale-digest deletion refusal, explicit unload preserving the
+installed manifest, and confirmed deletion with empty running/installed inventory
+and absence of the exact named v2 manifest. These operations are confined to the
+same verified disposable store, not the user's store; no reclaimed-byte claim.
 
 This is Linux archive-install and isolated CPU runtime evidence only.
 System-wide installers, OS signatures, updates, macOS/Windows, real desktop
