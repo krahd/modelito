@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 14:22
+Last updated: 2026-12-07 16:07
 
 ## Project purpose
 
@@ -12,20 +12,24 @@ test fallbacks.
 
 ## Current state
 
-**Installer handoff security candidate (#85):** native local NTFS handles
+**Installer handoff security (#85, merged):** native local NTFS handles
 pin ancestors and the read-only-sharing file across exact digest and
-Authenticode. Native sharing tests passed (1,133 tests) and real guarded
-official Authenticode passed. Direct volume-GUID and global-device image
-creation each failed WinError 87 on hosted Windows. The revised candidate
-creates one suspended child using the explicit DOS application name and
-requires exact OS-reported native image identity before resuming; a rejected
-or cancelled child is terminated only through its own creation handle and
-exit is verified. No shell, automatic elevation, fallback or retry.
-The real signed asset is never executed in CI; a benign fixed native command
-tests rejection/cleanup and successful resume. Exact-head checks are required.
-macOS unbound asynchronous handoff fails closed; verified download, manual
-user step and exact CLI resume remain available. Actual installer/upgrade,
-safe macOS automatic handoff, and public release remain unverified.
+Authenticode. The native Windows file-sharing tests and real official
+Authenticode verification passed, with 1,133 tests recorded in the source
+checkpoint. Direct volume-GUID and global-device image creation failed on
+the hosted Windows runner; the merged implementation instead creates a
+suspended child using the explicit DOS application path, then requires exact
+OS-reported native image identity before resuming. A rejected or cancelled
+child is terminated only through its own creation handle, with exit checked.
+No shell, automatic elevation, fallback or retry is introduced. The signed
+installer was never executed in CI: only a fixed benign native command
+exercised rejection, cleanup and resume. PR #85 merged as
+`82130281e23c42e34e4bcc0eb674b987da2476eb` and all eight post-merge
+CI checks passed. macOS asynchronous handoff remains disabled because it
+cannot bind the later launch to the verified file object; verified download,
+manual OS installation and exact CLI resume remain available. Actual
+interactive installation/upgrade, clean-machine first run, macOS automatic
+handoff and public release remain unverified.
 
 The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
 tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
@@ -105,8 +109,9 @@ strict GitHub HTTPS redirect allowlist, total-deadline transfer,
 cancellation/progress, official digest verification and private temporary
 publication. It does not execute an installer, elevate permissions or
 declare successful installation; OS user-step and CLI reinspection remain
-separate. Fixture and cross-platform CI are pending, as are actual
-interactive OS and clean-machine acceptance. See
+separate. The acquisition source and native
+Linux distribution-download CI were verified through PR #84; actual
+interactive OS and clean-machine acceptance remain pending. See
 [installation contract](docs/RUNTIME-INSTALLATION.md).
 
 Merged PR #83 at `840fba43214833bf7d710c8d134bbf8fd27cd0b8` (eight applicable PR and eight main checks passed). The unreleased native installer-handoff source adds
@@ -769,4 +774,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 14:12
+Last updated: 2026-12-07 16:07
