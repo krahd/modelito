@@ -113,3 +113,28 @@ System-wide installers, OS signatures, updates, macOS/Windows, real desktop
 first-run, paid Responses, and public release authorisation remain separate.
 The report is printed to the run log; no model, executable or generated
 answer text is uploaded.
+
+
+## Disposable public hosted macOS Intel candidate
+
+The separately gated `Native Ollama — isolated public hosted macOS Intel`
+workflow reuses the existing native harness on the standard public
+`macos-15-intel` runner. It uses the exact official v0.40.18
+[DMG](https://github.com/ollama/ollama/releases/expanded_assets/v0.40.18),
+whose pinned SHA-256 is
+`78880366c6ecc18891bf32eb6dd7d132938aaf55fa8bc9007503701ad6d7d1ed`.
+The public runtime facade verifies the file against official metadata before
+a read-only mount; the app is copied to a fresh private directory and the
+image is detached. Both app and CLI must pass strict codesign verification
+and the enabled Gatekeeper must affirmatively accept the application before
+CLI execution. The CLI resides at the documented
+`Ollama.app/Contents/Resources/ollama` path. No GUI launch, system-wide
+installation, system PATH change, trust-policy change or sudo is used.
+The same explicit resume, private model store, cancelled/complete pull,
+typed/legacy inference, inventory and removal checks follow. Any unavailable
+OS trust or process ownership evidence fails closed; no native result is
+claimed until the exact hosted run passes. This is Intel VM evidence only,
+not Apple Silicon, physical hardware, GUI first-run or upgrade acceptance.
+Fixture regressions exercise the command sequence and refusals, not macOS
+itself. Standard public hosted runners are free; no secrets or artefact
+uploads are used.
