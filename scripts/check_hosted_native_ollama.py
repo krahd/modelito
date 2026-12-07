@@ -230,7 +230,14 @@ def install_macos_dmg(artifact, install, root, report):
             check=True, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
     report["macos_signature_integrity"] = True
-    # Gatekeeper assessment is separate from structural signature verification.
+    # Disabled assessment is not affirmative OS trust evidence.
+    status = subprocess.run(
+        ["/usr/sbin/spctl", "--status"], check=False, timeout=30,
+        capture_output=True, text=True,
+    )
+    enabled = status.returncode == 0 and status.stdout.strip() == "assessments enabled"
+    report["macos_gatekeeper_enabled"] = enabled
+    require(enabled, "native_gatekeeper_not_enabled")
     assessment = subprocess.run(
         ["/usr/sbin/spctl", "--assess", "--type", "execute", str(app)],
         check=False, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -399,7 +406,7 @@ def main():
         "release": RELEASE, "model": MODEL, "result": "failed",
         "not_verified": ["system_wide_installer", "update", "Windows",
                          "macOS_arm64" if mac else "macOS", "native_GUI", "paid_responses"]
-        + ([] if mac else ["OS_signature"]),
+        + ["OS_signature"],
     }
     try:
         run(args, report)
@@ -410,6 +417,8 @@ def main():
             report["failure_code"] = str(exc)
         elif isinstance(exc, RuntimeOperationError):
             report["runtime_failure_code"] = exc.code
+    if report.get("macos_signature_integrity") and report.get("macos_gatekeeper_accepted"):
+        report["not_verified"].remove("OS_signature")
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["result"] == "passed" else 1
 
