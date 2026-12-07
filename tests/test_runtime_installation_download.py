@@ -8,7 +8,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 from io import BytesIO
-from pathlib import Path
 from urllib.request import Request
 
 import pytest
