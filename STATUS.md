@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 12:37
+Last updated: 2026-12-07 13:53
 
 ## Project purpose
 
@@ -94,7 +94,7 @@ separate. Fixture and cross-platform CI are pending, as are actual
 interactive OS and clean-machine acceptance. See
 [installation contract](docs/RUNTIME-INSTALLATION.md).
 
-The unreleased native installer-handoff candidate adds
+Merged PR #83 at `840fba43214833bf7d710c8d134bbf8fd27cd0b8` (eight applicable PR and eight main checks passed). The unreleased native installer-handoff source adds
 `RuntimeManager.handoff_installation_distribution()`, callable only after
 explicit user approval of a concrete verified official asset. Windows requires
 native Authenticode trust plus a second byte/identity verification before
@@ -104,8 +104,17 @@ exact verified DMG with LaunchServices without executing a shell script.
 Both return the unchanged `awaiting_user` plan, never an installed state.
 Linux archive execution/extraction is rejected. Native interactive OS
 prompts, upgrades preserving user state and final consumer adoption remain
-unverified; offline tests and cross-platform checks for this candidate are
-pending. See [installation contract](docs/RUNTIME-INSTALLATION.md).
+unverified. See [installation contract](docs/RUNTIME-INSTALLATION.md).
+
+The native official-distribution acquisition acceptance candidate replaces the
+Linux hosted harness's external curl transfer with the installed wheel's public
+`RuntimeManager.download_installation_distribution()` path. It requires real
+release metadata, refusal of absent consent and undersized byte ceiling, actual
+partial transfer cancellation and cleanup, complete progress and the exact
+pinned archive digest, no-overwrite refusal and independent public revalidation
+before the existing private native runtime tests. Exact-head hosted execution
+and ordinary CI remain pending; no system/user installation or upgrade is
+performed and no public pin changes.
 
 The [actual Disk Organiser audit](docs/audits/EXISTING-CONSUMERS-2026-12-04.md)
 verifies selected SDK calls against its pinned 1.4.3, published 1.4.9 and candidate
@@ -745,4 +754,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 12:37
+Last updated: 2026-12-07 13:53
