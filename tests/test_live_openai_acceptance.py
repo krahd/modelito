@@ -39,6 +39,7 @@ def response(*, status="completed", model=MODEL, answer="private-answer",
     return SimpleNamespace(
         raw=raw, status=status, requested_model=MODEL, model=model, provider="openai",
         api_family="responses", text=answer, reasoning_text=summary,
+        reasoning_status="available",
         reasoning_parts=(SimpleNamespace(kind="summary"),),
         tokens_in=tokens_in, tokens_out=tokens_out,
         adapter_version="responses-output-v1",
