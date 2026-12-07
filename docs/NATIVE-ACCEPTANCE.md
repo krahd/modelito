@@ -147,9 +147,25 @@ OS trust or process ownership evidence fails closed. The [exact Intel job
 passed the entire sequence, including the cold CLI probe, four typed routes,
 legacy inference, model removal and owned-child exits. PR #74 is integrated
 at `9719a07989885b151db3a0fb9fe51131b3eb915d`; seven ordinary PR jobs passed.
-Apple Silicon is a separately gated candidate, not a result inferred from
-Intel. Neither VM establishes physical hardware, GUI first-run or upgrade
+[Real Apple Silicon job 146468176598](https://github.com/krahd/modelito/actions/runs/47771304320/job/146468176598)
+passed the same entire sequence on native arm64 Python; #75 merged at
+`c93e6a481ff417278679bdfe923cb9c0dd3eaf3b` with exact changed-blob parity
+and seven ordinary PR jobs passed. Neither VM establishes physical hardware, GUI first-run or upgrade
 acceptance.
 Fixture regressions exercise the command sequence and refusals, not macOS
 itself. Standard public hosted runners are free; no secrets or artefact
 uploads are used.
+
+
+## Disposable public hosted Windows distribution candidate
+
+The separately gated standard public Windows x64 workflow downloads only the
+[official v0.40.18 OllamaSetup.exe](https://github.com/ollama/ollama/releases/expanded_assets/v0.40.18)
+with pinned SHA-256 `ad2bb47aa969b21cf8dd81b2d9f9a6d5030270ed242ef55087118c37c510acc2`.
+The exact installed Modelito wheel verifies the staged artifact against release
+metadata; Windows PowerShell Get-AuthenticodeSignature must report Valid with a
+signer certificate. A second hash binds the result to the original bytes. No
+installer is executed and no trust setting changes. This verifies only the
+staged installer and OS signature acceptance, not SmartScreen, interactive
+installation, installed CLI provenance, upgrade or Windows runtime ownership.
+The exact native and ordinary CI must pass; fixture results alone are not acceptance.
