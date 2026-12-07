@@ -42,6 +42,45 @@ def require(condition, message):
         raise AcceptanceFailure(message)
 
 
+def verify_serving_store_manifest(store, digest):
+    """Check the authoritative v0.40.18 named manifest and exact blob.
+
+    This acceptance fixture is deliberately release-specific. The legacy
+    manifests tree contains a downgrade anchor, not the serving identity.
+    The v2 tag is either a link to the exact blob or a regular-file copy.
+    """
+    require(re.fullmatch(r"[0-9a-f]{64}", digest) is not None,
+            "serving_store_digest_invalid")
+    named = store / "manifests-v2" / "ollama.com" / "library" / "qwen3" / "0.6b"
+    blob = store / "blobs" / ("sha256-" + digest)
+    limit = 8 * 1024 * 1024
+
+    def verify_bytes(path):
+        require(path.is_file(), "serving_store_manifest_unverified")
+        with path.open("rb") as source:
+            content = source.read(limit + 1)
+        require(len(content) <= limit and hashlib.sha256(content).hexdigest() == digest,
+                "serving_store_manifest_mismatch")
+
+    try:
+        require(store.resolve(strict=True) == store
+                and named.parent.resolve(strict=True) == named.parent
+                and blob.resolve(strict=True) == blob,
+                "serving_store_path_redirected")
+        target = named.resolve(strict=True)
+        require(target == (blob if named.is_symlink() else named),
+                "serving_store_path_redirected")
+        verify_bytes(blob)
+        if target == named:
+            verify_bytes(named)
+        require(named.resolve(strict=True) == target and blob.resolve(strict=True) == blob,
+                "serving_store_path_redirected")
+    except AcceptanceFailure:
+        raise
+    except (OSError, RuntimeError):
+        raise AcceptanceFailure("serving_store_manifest_unverified") from None
+
+
 def new_endpoint():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved:
         reserved.bind(("127.0.0.1", 0))
@@ -208,11 +247,13 @@ def run(args, report):
                     "local_model_digest_unverified")
             manifest_digest = model.digest.removeprefix("sha256:")
             require(manifest_digest.startswith(MODEL_DIGEST_PREFIX), "selected_model_changed")
-            manifest = store / "manifests" / "registry.ollama.ai" / "library" / "qwen3" / "0.6b"
-            require(hashlib.sha256(manifest.read_bytes()).hexdigest() == manifest_digest,
-                    "serving_store_manifest_mismatch")
-            report["download"] = {"progress_events": progress_count, "installed_digest": model.digest,
-                                  "serving_store_manifest_verified": True}
+            report["download"] = {
+                "progress_events": progress_count, "installed_digest": model.digest,
+                "serving_store_manifest_verified": False,
+            }
+            verify_serving_store_manifest(store, manifest_digest)
+            report["download"]["serving_store_manifest_verified"] = True
+            report["download"]["serving_store_layout"] = "manifests-v2"
             native_report = root / "typed-native.json"
             check = subprocess.run([
                 sys.executable, "-I", str(Path(__file__).with_name("check_native_ollama.py")),

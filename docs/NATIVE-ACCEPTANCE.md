@@ -90,7 +90,16 @@ into a fresh private directory, without sudo or installer scripts. The
 actual installed CLI version is checked. A real local managed process,
 private model store, explicitly cancelled pull, independently restarted
 owned process, explicit complete pull, actual manifest digest, and existing
-typed/legacy native inference runner are exercised. The test-owned process
+typed/legacy native inference runner are exercised. For this exact runtime
+release, the authoritative named tag is under
+`manifests-v2/ollama.com/library/qwen3/0.6b`, with a content-addressed
+`blobs/sha256-<digest>` target or copy. The old `manifests` tree may
+contain a different downgrade anchor. The acceptance check verifies the
+v2 tag's exact relationship to the same-store blob and its full reported
+SHA-256, without falling back to the legacy anchor. This follows the
+upstream [manifest paths](https://github.com/ollama/ollama/blob/v0.40.18/manifest/paths.go)
+and [manifest storage](https://github.com/ollama/ollama/blob/v0.40.18/manifest/manifest.go).
+It is an isolated-store observation, not atomic model identity. The test-owned process
 handle is captured only for bounded cleanup, never to infer exclusive
 authority for ordinary callers. The regular library stop must preserve
 the established service.
