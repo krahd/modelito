@@ -749,7 +749,7 @@ def open_windows_private_root(
 
 
 @contextmanager
-def guard_windows_distribution(path: str) -> Iterator[str]:
+def guard_windows_distribution(path: str, *, native_image: bool = False) -> Iterator[str]:
     """Pin a local NTFS file and its namespace through native image creation.
 
     Reuse the existing no-reparse/no-delete relative traversal. The final
@@ -766,9 +766,9 @@ def guard_windows_distribution(path: str) -> Iterator[str]:
     final_path = _bind(kernel, "GetFinalPathNameByHandleW", W.DWORD,
                        W.HANDLE, W.LPWSTR, W.DWORD, W.DWORD)
 
-    def volume_path(handle: int) -> str:
+    def volume_path(handle: int, flags: int = 1) -> str:
         buffer = C.create_unicode_buffer(32768)
-        length = final_path(handle, buffer, len(buffer), 1)
+        length = final_path(handle, buffer, len(buffer), flags)
         _require(0 < length < len(buffer), "namespace_identity_unknown")
         return buffer.value
 
@@ -801,4 +801,16 @@ def guard_windows_distribution(path: str) -> Iterator[str]:
                  and name.rsplit("\\", 1)[-1].casefold() == parts[-1].casefold()
                  and all(_namespace_directory(api, h) == expected
                          for h, expected in ancestors), "namespace_identity_unknown")
+        if native_image:
+            # Experimental native image path: resolve the held file through
+            # the global device namespace, never a mutable DOS drive alias.
+            device_root = volume_path(ancestors[0][0], 2)
+            device_name = volume_path(handle, 2)
+            _require(re.fullmatch(r"\\Device\\HarddiskVolume[0-9]+\\?", device_root,
+                                  re.IGNORECASE) is not None
+                     and device_name.casefold().startswith(
+                         (device_root.rstrip("\\") + "\\").casefold())
+                     and device_name.rsplit("\\", 1)[-1].casefold() == parts[-1].casefold(),
+                     "namespace_identity_unknown")
+            name = "\\\\?\\GLOBALROOT" + device_name
         yield name

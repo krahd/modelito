@@ -125,8 +125,9 @@ def test_benign_image_probe_uses_fixed_command_without_installer(monkeypatch, tm
     pinned = False
 
     @contextmanager
-    def guard(path):
+    def guard(path, *, native_image=False):
         nonlocal pinned
+        assert native_image is True
         assert Path(path).name == "modelito-native-image-probe.exe"
         pinned = True
         try:

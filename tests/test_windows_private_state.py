@@ -936,3 +936,17 @@ def test_distribution_guard_refuses_existing_writer_and_hard_link(tmp_path):
     with pytest.raises(WindowsPrivateStateError):
         with guard_windows_distribution(str(asset)):
             pytest.fail("A hard-linked asset must not be handed off")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Requires native NTFS")
+def test_distribution_guard_global_device_name_is_same_held_file(tmp_path):
+    from pathlib import Path
+    from modelito._windows_private_state import guard_windows_distribution
+
+    asset = tmp_path / "probe.exe"
+    asset.write_bytes(b"synthetic")
+    with guard_windows_distribution(str(asset), native_image=True) as guarded:
+        assert guarded.startswith("\\\\?\\GLOBALROOT\\Device\\HarddiskVolume")
+        assert Path(guarded).read_bytes() == b"synthetic"
+        with pytest.raises(OSError):
+            asset.write_bytes(b"replaced")

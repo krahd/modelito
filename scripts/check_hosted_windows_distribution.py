@@ -92,7 +92,8 @@ def check_native_image_creation(stage, report):
     env["SystemRoot"] = str(system_root)
     env["WINDIR"] = str(system_root)
     report["native_probe_phase"] = "guard"
-    with guard_windows_distribution(str(probe)) as guarded:
+    with guard_windows_distribution(str(probe), native_image=True) as guarded:
+        require(Path(guarded).read_bytes() == probe.read_bytes(), "native_image_identity_mismatch")
         report["native_probe_phase"] = "create_process"
         completed = subprocess.run(
             [guarded, "/d", "/c", "exit", "/b", "0"],
