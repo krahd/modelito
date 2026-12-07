@@ -386,3 +386,43 @@ def test_windows_restart_reuses_endpoint_and_state(tmp_path, monkeypatch):
         "foreign_stale_receipt_preserved": True, "same_endpoint_new_receipt": True,
         "observed_already_stopped": True,
     }
+
+
+@pytest.mark.parametrize("cleanup_ok", [True, False])
+def test_windows_cancelled_start_requires_actual_cleanup(tmp_path, monkeypatch, cleanup_ok):
+    from types import SimpleNamespace
+
+    spawned = []
+    report = {}
+    child = SimpleNamespace(poll=lambda: 0 if cleanup_ok else None,
+                            kill=Mock(), wait=Mock())
+
+    def spawn(*args, **kwargs):
+        spawned.append(child)
+        return child
+
+    monkeypatch.setattr(hosted.ollama_service, "_spawn_ollama_serve", spawn)
+    monkeypatch.setattr(hosted._runtime_lifecycle, "_write_receipt", lambda *args: None)
+
+    def start(manager, *, cancellation, **kwargs):
+        hosted.ollama_service._spawn_ollama_serve()
+        if not cancellation.cancelled:
+            hosted._runtime_lifecycle._write_receipt()
+        assert cancellation.cancelled
+        return SimpleNamespace(disposition="cancelled", failure=SimpleNamespace(code="cancelled"),
+                               cleanup="stopped" if cleanup_ok else "unknown")
+
+    monkeypatch.setattr(hosted._runtime_lifecycle, "_start", start)
+    monkeypatch.setattr(hosted._runtime_lifecycle, "_inspect_lifecycle", lambda *args, **kwargs:
+                        SimpleNamespace(ownership=SimpleNamespace(receipt_status="absent", receipt=None),
+                                        inspection=SimpleNamespace(failure=SimpleNamespace(code="connection_refused"))))
+    if cleanup_ok:
+        hosted.verify_windows_cancelled_start(tmp_path, report)
+        assert set(report["windows_cancelled_start"]) == {"after_spawn", "after_receipt"}
+        assert all(all(case.values()) for case in report["windows_cancelled_start"].values())
+        assert len(spawned) == 2 and not child.kill.called
+    else:
+        with pytest.raises(hosted.AcceptanceFailure, match="windows_start_cancel_owned_child_not_stopped"):
+            hosted.verify_windows_cancelled_start(tmp_path, report)
+        assert "windows_cancelled_start" not in report
+        child.kill.assert_called_once()

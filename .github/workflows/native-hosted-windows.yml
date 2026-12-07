@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   native-windows:
-    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/windows-native-restart-20261207')) }}
+    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/windows-native-cancelled-start-20261207')) }}
     runs-on: windows-latest
     timeout-minutes: 50
     defaults:

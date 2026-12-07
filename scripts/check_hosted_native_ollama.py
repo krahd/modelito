@@ -301,6 +301,74 @@ def verify_windows_restart(root, report):
     report["windows_restart"] = evidence
 
 
+def verify_windows_cancelled_start(root, report):
+    """Cancel real private startup before and after receipt publication.
+
+    The hooks only select the cancellation boundary. Spawn, receipt write,
+    identity checks, cleanup and inspection use the actual native mechanisms.
+    Test-only fallback kills a captured direct handle on failure, never a
+    process found by PID or an unrelated listener.
+    """
+    evidence = {}
+    for boundary in ("after_spawn", "after_receipt"):
+        manager = RuntimeManager(
+            endpoint=new_endpoint(), application_id="hosted-native-acceptance",
+            state_dir=root / ("windows-cancel-" + boundary),
+        )
+        token = CancellationToken()
+        children = []
+        original_spawn = ollama_service._spawn_ollama_serve
+        original_write = _runtime_lifecycle._write_receipt
+
+        def capture(*args, **kwargs):
+            child = original_spawn(*args, **kwargs)
+            children.append(child)
+            if boundary == "after_spawn":
+                token.cancel()
+            return child
+
+        def publish(*args, **kwargs):
+            original_write(*args, **kwargs)
+            if boundary == "after_receipt":
+                token.cancel()
+
+        try:
+            with patch.object(ollama_service, "_spawn_ollama_serve", capture), patch.object(
+                _runtime_lifecycle, "_write_receipt", publish
+            ):
+                result = _runtime_lifecycle._start(
+                    manager, timeout=120, cancellation=token, cleanup_timeout=5,
+                    directory_context=_runtime_lifecycle._windows_start_directory,
+                )
+            require(token.cancelled and len(children) == 1,
+                    "windows_start_cancel_boundary_not_reached")
+            require(result.disposition == "cancelled" and result.failure is not None
+                    and result.failure.code == "cancelled",
+                    "windows_start_cancel_not_observed")
+            require(result.cleanup == "stopped" and children[0].poll() is not None,
+                    "windows_start_cancel_owned_child_not_stopped")
+            observed = _runtime_lifecycle._inspect_lifecycle(
+                manager, timeout=10, cancellation=None,
+                directory_context=_runtime_lifecycle._windows_observation_directory,
+            )
+            require(observed.ownership.receipt_status == "absent"
+                    and observed.ownership.receipt is None,
+                    "windows_start_cancel_receipt_not_retired")
+            require(observed.inspection.failure is not None
+                    and observed.inspection.failure.code == "connection_refused",
+                    "windows_start_cancel_endpoint_not_released")
+            evidence[boundary] = {
+                "cancelled": True, "owned_direct_child_exited": True,
+                "receipt_absent": True, "endpoint_refused": True,
+            }
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                child.wait(timeout=10)
+    report["windows_cancelled_start"] = evidence
+
+
 def install_macos_dmg(artifact, install, root, report):
     """Copy only the signed official app to the disposable private directory."""
     mount = root / "mounted-dmg"
@@ -622,6 +690,7 @@ def run(args, report):
                     "established_service_not_preserved")
     if windows:
         verify_windows_restart(root, report)
+        verify_windows_cancelled_start(root, report)
     report["result"] = "passed"
 
 
