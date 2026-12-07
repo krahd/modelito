@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   windows-distribution:
-    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/hosted-native-windows-distribution-20261207')) }}
+    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/hosted-native-windows-distribution-20261207' || github.head_ref == 'fix/installer-handoff-identity-20261207'))) }}
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -68,7 +68,7 @@ jobs:
           New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
           curl.exe --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 600 --max-filesize 2100000000 'https://github.com/ollama/ollama/releases/download/v0.40.18/OllamaSetup.exe' --output (Join-Path $stage 'OllamaSetup.exe')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify release metadata and native Authenticode
+      - name: Verify guarded official asset and benign native image creation
         env:
           MODELITO_ACCEPTANCE_RUNNER: ${{ runner.environment }}
         run: |

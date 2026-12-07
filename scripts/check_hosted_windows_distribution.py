@@ -5,15 +5,21 @@ Do not execute the installer, start Ollama or modify OS trust settings.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
+import time
 
-from modelito.runtime import RuntimeManager, RuntimeOperationError
+from modelito._runtime_installation import (
+    _native_windows_powershell, _recheck_installation_asset,
+    _verify_windows_installer_signature,
+)
+from modelito._windows_private_state import guard_windows_distribution
+from modelito.runtime import CancellationToken, RuntimeManager, RuntimeOperationError
 
 RELEASE = "0.40.18"
 ASSET = "OllamaSetup.exe"
@@ -46,39 +52,6 @@ def check_path(artifact, temp):
             and not artifact.is_symlink(), "isolated_staging_required")
 
 
-def file_sha256(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def verify_authenticode(artifact):
-    # A fixed command and literal-path argument carried in the environment:
-    # the downloaded executable is never invoked, even on signature failure.
-    root = Path(os.environ["SystemRoot"])
-    require(root.is_absolute(), "windows_system_root_invalid")
-    powershell = root / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    env = {key: os.environ[key] for key in
-           ("SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
-           if key in os.environ}
-    env["MODELITO_ACCEPTANCE_ARTIFACT"] = str(artifact)
-    command = (
-        "$ErrorActionPreference = 'Stop'; "
-        "$sig = Get-AuthenticodeSignature -LiteralPath $env:MODELITO_ACCEPTANCE_ARTIFACT; "
-        "if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) { exit 1 }; "
-        "[Console]::WriteLine('signature_valid'); exit 0"
-    )
-    completed = subprocess.run(
-        [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
-        env=env, capture_output=True, text=True, encoding="utf-8",
-        errors="replace", timeout=180, check=False,
-    )
-    require(completed.returncode == 0 and completed.stdout.strip() == "signature_valid",
-            "native_authenticode_not_verified")
-
-
 def verify_staged(artifact, manager, report):
     plan = manager.plan_installation()
     digest = manager.validate_installation_distribution(
@@ -86,10 +59,46 @@ def verify_staged(artifact, manager, report):
     )
     require(digest == SHA256, "pinned_release_digest_changed")
     report["official_asset_sha256"] = digest
-    verify_authenticode(artifact)
-    # Bind OS verification to the same bytes, not a replacement at the path.
-    require(file_sha256(artifact) == digest, "asset_changed_after_signature_check")
-    report["windows_authenticode_valid"] = True
+    deadline = time.monotonic() + 300.0
+    token = CancellationToken()
+    # Exercise the production guard, hash and Authenticode helpers on the
+    # real official artifact; never call the installer launch helper.
+    with guard_windows_distribution(str(artifact)) as guarded:
+        bound = Path(guarded)
+        _recheck_installation_asset(bound, digest, deadline, token)
+        _verify_windows_installer_signature(bound, deadline, token)
+        _recheck_installation_asset(bound, digest, deadline, token)
+        report["windows_authenticode_valid"] = True
+        report["guarded_official_asset_verified"] = True
+
+
+def check_native_image_creation(stage, report):
+    # Test CreateProcess on an innocuous copy of the native command
+    # interpreter, not on the downloaded installer. The fixed command
+    # immediately exits; no profile, shell expansion or user data is read.
+    _, system_root = _native_windows_powershell()
+    source = system_root / "System32" / "cmd.exe"
+    probe = stage / "modelito-native-image-probe.exe"
+    require(not probe.exists() and source.is_file(), "native_image_probe_path")
+    with source.open("rb") as input_file, probe.open("xb") as output_file:
+        shutil.copyfileobj(input_file, output_file)
+    env = {
+        key: os.environ[key] for key in
+        ("TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
+        if key in os.environ
+    }
+    env["SystemRoot"] = str(system_root)
+    env["WINDIR"] = str(system_root)
+    with guard_windows_distribution(str(probe)) as guarded:
+        completed = subprocess.run(
+            [guarded, "/d", "/c", "exit", "/b", "0"],
+            executable=guarded, cwd=str(system_root), env=env,
+            stdin=subprocess.DEVNULL, capture_output=True,
+            close_fds=True, shell=False, timeout=15, check=False,
+        )
+        require(completed.returncode == 0, "native_guarded_image_creation_failed")
+        report["guarded_benign_image_creation"] = True
+    probe.unlink()
 
 
 def run(args, report):
@@ -99,6 +108,7 @@ def run(args, report):
     manager = RuntimeManager(endpoint="http://127.0.0.1:11434",
                              application_id="hosted-native-acceptance")
     verify_staged(args.artifact, manager, report)
+    check_native_image_creation(args.artifact.parent, report)
     report["result"] = "passed"
 
 

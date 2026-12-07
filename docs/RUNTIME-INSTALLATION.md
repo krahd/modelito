@@ -191,8 +191,11 @@ demonstrated, `handoff_installation_distribution` explicitly refuses that
 operation with `installer_handoff_unbound`. Verified DMG acquisition,
 manual user-mediated installation and same-plan exact-version resume remain
 available. Linux archives likewise require the official manual instructions.
-No actual installer or elevation is invoked in CI; synthetic tests and native
-NTFS sharing tests are not interactive installation acceptance.
+No actual installer or elevation is invoked in CI. Native NTFS sharing tests
+attempt writes, replacement and parent rename; the disposable public Windows
+distribution job additionally verifies the real signed asset under the production
+guard and separately exercises image creation using a copied system command
+with a fixed immediate exit. None is interactive installation acceptance.
 
 This operation does not stop or replace any running Ollama service and
 does not change installed model weights, application state, file
