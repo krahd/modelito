@@ -879,6 +879,28 @@ class RuntimeManager:
 
         return verify_installation(self, expected_executable, timeout)
 
+    def download_installation_distribution(
+        self, plan: RuntimeInstallPlan, *, destination: str | PathLike[str],
+        release_version: str, max_bytes: int, confirmed: bool,
+        timeout: float = 3600.0, cancellation: CancellationToken | None = None,
+        on_progress: Callable[[int, int], None] | None = None,
+    ) -> str:
+        """Fetch an exact official installer asset only after explicit consent.
+
+        The user/application selects an existing destination directory and a
+        concrete upper byte budget. Transfer uses only trusted GitHub HTTPS
+        origins, a single deadline and bounded reads. Bytes are verified
+        against the official release SHA-256 before atomic no-overwrite
+        publication. A successful return is an authenticated staged file,
+        not installation, permission to execute, OS signing or model readiness.
+        """
+        from ._runtime_installation import download_installation_distribution
+
+        return download_installation_distribution(
+            self, plan, destination, release_version, max_bytes,
+            confirmed, timeout, cancellation, on_progress,
+        )
+
     def validate_installation_distribution(
         self, plan: RuntimeInstallPlan, *, artifact: str | PathLike[str],
         release_version: str, timeout: float = 120.0,
