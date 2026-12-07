@@ -1,9 +1,16 @@
-# Windows private-object evidence (internal candidate)
+# Windows private-object evidence (unreleased native lifecycle)
 
-The local lifecycle continues to reject Windows private-state creation.
-This bounded implementation adds read-only, same-handle native evidence
-for the next Windows backend, without enabling process launch or filesystem
-mutation. No third-party or mandatory dependency is introduced.
+The unreleased source now routes explicitly requested RuntimeManager Windows
+lifecycle operations through the existing protected private-root, child, lock
+and receipt implementation. Read-only inspection does not create state;
+explicit start may create a private root and launch one verified local Ollama
+child. Conservative stop never signals established services. All operations
+fail closed if identity, ownership, NTFS capabilities or private ACL evidence
+cannot be established, without POSIX chmod fallback. No third-party or
+mandatory dependency is introduced. Actual native process, attachment,
+restart and startup-cancellation evidence is recorded in Modelito PRs #77–79;
+the public path has a separate candidate acceptance gate. This does not
+approve distribution, native first-run installation or exclusive shutdown.
 
 The accepted ACL shape is intentionally narrow: a disk object on NTFS with
 persistent ACL support, an owner equal to the current process user's SID,
@@ -15,7 +22,7 @@ opens nor closes the caller's handle, repairs permissions, claims that
 privileged administrators cannot access state, nor establishes a safe path
 namespace or exclusive use.
 
-The separate internal relative-child candidate now exclusively creates or opens
+The relative-child implementation exclusively creates or opens
 one restricted name below an already-held, verified parent directory handle.
 Creation supplies an explicit protected owner-only descriptor; opening uses
 native single-component relative resolution with final reparse processing
