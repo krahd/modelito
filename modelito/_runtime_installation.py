@@ -608,6 +608,38 @@ def _recheck_installation_asset(
 
 
 
+
+def _open_windows_installer(path: Path, deadline: float, token: CancellationToken) -> None:
+    """Hand off a verified installer without inheriting ambient provider keys."""
+    root = Path(os.environ.get("SystemRoot", ""))
+    if not root.is_absolute():
+        raise _distribution_error("installer_handoff_failed")
+    powershell = root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    environment = {
+        key: os.environ[key] for key in
+        ("SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
+        if key in os.environ
+    }
+    environment["MODELITO_VERIFIED_INSTALLER"] = str(path)
+    fixed_command = (
+        "$ErrorActionPreference = 'Stop'; "
+        "Start-Process -FilePath $env:MODELITO_VERIFIED_INSTALLER; "
+        "[Console]::WriteLine('handoff_requested'); exit 0"
+    )
+    try:
+        result = subprocess.run(
+            [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
+             "-Command", fixed_command],
+            cwd=str(path.parent), env=environment, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=min(_remaining(deadline, token), 30.0), check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise _distribution_error("installer_handoff_failed") from None
+    if result.returncode != 0 or result.stdout.strip() != "handoff_requested":
+        raise _distribution_error("installer_handoff_failed")
+
+
 def handoff_installation_distribution(
     manager: RuntimeManager, plan: RuntimeInstallPlan,
     artifact: str | os.PathLike[str], release_version: str,
@@ -638,10 +670,7 @@ def handoff_installation_distribution(
     _recheck_installation_asset(path, digest, deadline, token)
     _remaining(deadline, token)
     if system.startswith("win"):
-        try:
-            os.startfile(str(path), operation="open")
-        except (OSError, AttributeError):
-            raise _distribution_error("installer_handoff_failed") from None
+        _open_windows_installer(path, deadline, token)
     else:
         environment = {
             key: os.environ[key] for key in
