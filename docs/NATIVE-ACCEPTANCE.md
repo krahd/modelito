@@ -130,6 +130,12 @@ and the enabled Gatekeeper must affirmatively accept the application before
 CLI execution. The CLI resides at the documented
 `Ollama.app/Contents/Resources/ollama` path. No GUI launch, system-wide
 installation, system PATH change, trust-policy change or sudo is used.
+The initial Intel job (146418481079) passed DMG digest, signatures and enabled
+Gatekeeper acceptance but timed out on the isolated 15-second CLI version
+probe before runtime startup. The follow-up permits 60 seconds for the single
+macOS cold-start probe; the Linux limit remains 15 seconds. No retry, fallback,
+trust-policy change, version relaxation or inferred acceptance is permitted.
+Timeout evidence records only the bounded budget and failure classification.
 The same explicit resume, private model store, cancelled/complete pull,
 typed/legacy inference, inventory and removal checks follow. Any unavailable
 OS trust or process ownership evidence fails closed; no native result is

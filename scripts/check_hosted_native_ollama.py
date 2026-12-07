@@ -247,6 +247,50 @@ def install_macos_dmg(artifact, install, root, report):
     return cli
 
 
+def verify_native_cli(preflight, plan, cli, mac, report):
+    """One bounded exact-version probe; allow cold macOS executable startup."""
+    # Observe the *same* probe, without repeating it or accepting server
+    # evidence. Keep output contents private: only counts, exit status and
+    # fixed pattern classifications enter the hosted log.
+    actual_run = subprocess.run
+    budget = 60 if mac else 15
+
+    def observed_run(command, **kwargs):
+        try:
+            completed = actual_run(command, **kwargs)
+        except subprocess.TimeoutExpired:
+            if command == [str(cli), "--version"]:
+                report["cli_probe_evidence"] = {
+                    "timed_out": True, "timeout_seconds": budget,
+                }
+            raise
+        if command == [str(cli), "--version"]:
+            lines = ((completed.stdout or "") + "\n" + (completed.stderr or "")).splitlines()
+            client_lines = [line for line in lines
+                            if re.fullmatch(r"Warning: client version is [0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", line.strip())]
+            report["cli_probe_evidence"] = {
+                "exit_code": completed.returncode,
+                "timeout_seconds": budget,
+                "nonempty_lines": sum(bool(line.strip()) for line in lines),
+                "recognised_client_lines": len(client_lines),
+                "expected_client_lines": sum(line.strip() == "Warning: client version is " + RELEASE for line in lines),
+                "server_version_line": any(line.strip().startswith("ollama version is ") for line in lines),
+                "home_missing": any("HOME is not defined" in line or "HOME is not set" in line for line in lines),
+                "panic": any(line.startswith("panic:") for line in lines),
+                "loader_error": any("error while loading shared libraries" in line for line in lines),
+            }
+        return completed
+
+    with patch.object(subprocess, "run", observed_run):
+        result = preflight.resume_installation(
+            plan, expected_executable=str(cli), release_version=RELEASE,
+            user_step_completed=True, timeout=budget,
+        )
+    report["installation"] = {"status": result.status, "client_version": result.client_version,
+                              "failure": result.failure.code if result.failure else None}
+    require(result.status == "verified", "native_cli_unverified")
+
+
 def run(args, report):
     root = args.root
     artifact = args.artifact
@@ -300,37 +344,7 @@ def run(args, report):
         )
         cli = (install / "bin" / "ollama").resolve(strict=True)
     require(cli.is_relative_to(install), "installed_cli_outside_staging")
-    # Observe the *same* probe, without repeating it or accepting server
-    # evidence. Keep output contents private: only counts, exit status and
-    # fixed pattern classifications enter the hosted log.
-    actual_run = subprocess.run
-
-    def observed_run(command, **kwargs):
-        completed = actual_run(command, **kwargs)
-        if command == [str(cli), "--version"]:
-            lines = ((completed.stdout or "") + "\n" + (completed.stderr or "")).splitlines()
-            client_lines = [line for line in lines
-                            if re.fullmatch(r"Warning: client version is [0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", line.strip())]
-            report["cli_probe_evidence"] = {
-                "exit_code": completed.returncode,
-                "nonempty_lines": sum(bool(line.strip()) for line in lines),
-                "recognised_client_lines": len(client_lines),
-                "expected_client_lines": sum(line.strip() == "Warning: client version is " + RELEASE for line in lines),
-                "server_version_line": any(line.strip().startswith("ollama version is ") for line in lines),
-                "home_missing": any("HOME is not defined" in line or "HOME is not set" in line for line in lines),
-                "panic": any(line.startswith("panic:") for line in lines),
-                "loader_error": any("error while loading shared libraries" in line for line in lines),
-            }
-        return completed
-
-    with patch.object(subprocess, "run", observed_run):
-        result = preflight.resume_installation(
-            plan, expected_executable=str(cli), release_version=RELEASE,
-            user_step_completed=True, timeout=15,
-        )
-    report["installation"] = {"status": result.status, "client_version": result.client_version,
-                              "failure": result.failure.code if result.failure else None}
-    require(result.status == "verified", "native_cli_unverified")
+    verify_native_cli(preflight, plan, cli, mac, report)
 
     # A real cancelled pull, followed by explicit reconciliation and a new
     # owned runtime; no automatic retry or claim of server-side cancellation.

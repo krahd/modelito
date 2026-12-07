@@ -207,3 +207,47 @@ def test_macos_dmg_disabled_gatekeeper_is_not_acceptance(macos_stage, monkeypatc
         hosted.install_macos_dmg(artifact, install, root, report)
     assert report == {"macos_signature_integrity": True, "macos_gatekeeper_enabled": False}
     assert not any(cmd[:2] == ["/usr/sbin/spctl", "--assess"] for cmd in commands)
+
+
+@pytest.mark.parametrize(("mac", "budget"), [(False, 15), (True, 60)])
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_native_cli_single_bounded_probe(tmp_path, monkeypatch, mac, budget, timed_out):
+    from types import SimpleNamespace
+
+    cli = tmp_path / "ollama"
+    calls = []
+
+    def execute(command, **kwargs):
+        calls.append((command, kwargs))
+        if timed_out:
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return subprocess.CompletedProcess(
+            command, 0, stdout="", stderr="Warning: client version is " + hosted.RELEASE,
+        )
+
+    class Preflight:
+        def resume_installation(self, plan, **kwargs):
+            assert plan == "same-plan"
+            assert kwargs == {
+                "expected_executable": str(cli), "release_version": hosted.RELEASE,
+                "user_step_completed": True, "timeout": budget,
+            }
+            try:
+                hosted.subprocess.run([str(cli), "--version"], timeout=budget)
+            except subprocess.TimeoutExpired:
+                return SimpleNamespace(status="unknown", client_version=None,
+                                       failure=SimpleNamespace(code="installation_probe_timeout"))
+            return SimpleNamespace(status="verified", client_version=hosted.RELEASE, failure=None)
+
+    monkeypatch.setattr(hosted.subprocess, "run", execute)
+    report = {}
+    if timed_out:
+        with pytest.raises(hosted.AcceptanceFailure, match="native_cli_unverified"):
+            hosted.verify_native_cli(Preflight(), "same-plan", cli, mac, report)
+        assert report["installation"]["failure"] == "installation_probe_timeout"
+        assert report["cli_probe_evidence"] == {"timed_out": True, "timeout_seconds": budget}
+    else:
+        hosted.verify_native_cli(Preflight(), "same-plan", cli, mac, report)
+        assert report["cli_probe_evidence"]["expected_client_lines"] == 1
+        assert report["cli_probe_evidence"]["timeout_seconds"] == budget
+    assert calls == [([str(cli), "--version"], {"timeout": budget})]

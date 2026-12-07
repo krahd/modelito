@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 02:18
+Last updated: 2026-12-07 03:17
 
 ## Project purpose
 
@@ -125,7 +125,7 @@ mounts read-only, copies the app privately, detaches, verifies app/CLI
 signatures and affirmative enabled Gatekeeper assessment, and exercises
 same-plan CLI resume and the existing native runtime acceptance. Four
 fixture regressions cover sequence, copy-failure detach, rejection and
-disabled assessment. Native macOS and ordinary exact-head CI are pending;
+disabled assessment. The first exact-head run (job 146418481079) passed official DMG digest, strict app/CLI signatures and enabled affirmative Gatekeeper, but the single 15-second isolated CLI version probe timed out before runtime startup. All seven applicable ordinary checks passed. The bounded follow-up gives the macOS cold CLI launch 60 seconds (Linux unchanged at 15), retains the same one-attempt exact-version and fail-closed contract, and records content-free timeout evidence. Four additional fixture cases check both platform budgets and timeout refusal. Fresh native and ordinary exact-head CI are required;
 no Apple Silicon, GUI, system-wide installation or update claim.
 
 The migration is additive until verified replacements are activated and the
@@ -692,4 +692,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 02:18
+Last updated: 2026-12-07 03:17
