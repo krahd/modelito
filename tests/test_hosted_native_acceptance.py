@@ -140,6 +140,8 @@ def macos_stage(tmp_path, monkeypatch):
             cli = install / "Ollama.app" / "Contents" / "Resources" / "ollama"
             cli.parent.mkdir(parents=True)
             cli.touch()
+        if command == ["/usr/sbin/spctl", "--status"]:
+            return subprocess.CompletedProcess(command, 0, stdout="assessments enabled\n")
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(hosted.subprocess, "run", run)
@@ -151,10 +153,11 @@ def test_macos_private_dmg_checks_signature_and_gatekeeper(macos_stage):
     report = {}
     cli = hosted.install_macos_dmg(artifact, install, root, report)
     assert cli == install / "Ollama.app" / "Contents" / "Resources" / "ollama"
-    assert report == {"macos_signature_integrity": True, "macos_gatekeeper_accepted": True}
+    assert report == {"macos_signature_integrity": True, "macos_gatekeeper_enabled": True,
+                      "macos_gatekeeper_accepted": True}
     assert [cmd[0] for cmd in commands] == [
         "/usr/bin/hdiutil", "/usr/bin/ditto", "/usr/bin/hdiutil",
-        "/usr/bin/codesign", "/usr/bin/codesign", "/usr/sbin/spctl",
+        "/usr/bin/codesign", "/usr/bin/codesign", "/usr/sbin/spctl", "/usr/sbin/spctl",
     ]
     assert commands[2] == ["/usr/bin/hdiutil", "detach", str(root / "mounted-dmg")]
 
@@ -178,7 +181,7 @@ def test_macos_dmg_fails_closed_on_gatekeeper_rejection(macos_stage, monkeypatch
     root, install, artifact, _, run = macos_stage
 
     def reject(command, **kwargs):
-        if command[0] == "/usr/sbin/spctl":
+        if command[:2] == ["/usr/sbin/spctl", "--assess"]:
             return subprocess.CompletedProcess(command, 1)
         return run(command, **kwargs)
 
@@ -186,4 +189,21 @@ def test_macos_dmg_fails_closed_on_gatekeeper_rejection(macos_stage, monkeypatch
     report = {}
     with pytest.raises(hosted.AcceptanceFailure, match="native_gatekeeper_not_accepted"):
         hosted.install_macos_dmg(artifact, install, root, report)
-    assert report == {"macos_signature_integrity": True, "macos_gatekeeper_accepted": False}
+    assert report == {"macos_signature_integrity": True, "macos_gatekeeper_enabled": True,
+                      "macos_gatekeeper_accepted": False}
+
+
+def test_macos_dmg_disabled_gatekeeper_is_not_acceptance(macos_stage, monkeypatch):
+    root, install, artifact, commands, run = macos_stage
+
+    def disabled(command, **kwargs):
+        if command == ["/usr/sbin/spctl", "--status"]:
+            return subprocess.CompletedProcess(command, 0, stdout="assessments disabled\n")
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(hosted.subprocess, "run", disabled)
+    report = {}
+    with pytest.raises(hosted.AcceptanceFailure, match="native_gatekeeper_not_enabled"):
+        hosted.install_macos_dmg(artifact, install, root, report)
+    assert report == {"macos_signature_integrity": True, "macos_gatekeeper_enabled": False}
+    assert not any(cmd[:2] == ["/usr/sbin/spctl", "--assess"] for cmd in commands)
