@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Literal
+from typing import Callable, Literal
 from urllib.parse import urlsplit
 from urllib.request import Request
 
@@ -390,6 +390,151 @@ def validate_installation_distribution(
     if digest.hexdigest() != expected:
         raise _distribution_error("distribution_digest")
     return expected
+
+
+# No ambient proxy, credentials, HTTP downgrade or unconstrained redirect.
+# The GitHub asset service sends official release downloads to one of these
+# GitHub-owned HTTPS content hosts. A changed origin fails closed.
+_RELEASE_DOWNLOAD_HOSTS = frozenset({
+    "github.com", "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+})
+
+
+def _owned_download_temp(temporary: Path, identity: tuple[int, int]) -> None:
+    """Best-effort cleanup only of the exact temporary file we created."""
+    try:
+        current = temporary.lstat()
+        if (current.st_dev, current.st_ino) == identity and _ordinary_file(current):
+            temporary.unlink()
+    except OSError:
+        # Changed/unknown staging objects are preserved, never guessed at.
+        pass
+
+
+def download_installation_distribution(
+    manager: RuntimeManager, plan: RuntimeInstallPlan,
+    destination: str | os.PathLike[str], release_version: str, max_bytes: int,
+    confirmed: bool, timeout: float, cancellation: CancellationToken | None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> str:
+    """Explicitly fetch an exact official asset, verifying before publication.
+
+    A user-confirmed upper bound controls transfer consent. No executable is
+    run, installed, extracted or auto-updated. Only an unused exact filename in
+    an existing absolute directory is eligible for atomic no-overwrite publish.
+    """
+    _check_plan(manager, plan, release_version)
+    if confirmed is not True:
+        raise ValueError("Official distribution download requires explicit user confirmation")
+    if type(max_bytes) is not int or max_bytes <= 0:
+        raise ValueError("Specify a positive integer maximum download size")
+    if on_progress is not None and not callable(on_progress):
+        raise ValueError("on_progress must be callable or None")
+    deadline = time.monotonic() + _timeout(timeout)
+    token = _cancellation(cancellation)
+    name = _distribution_asset()
+    target = Path(destination)
+    if not target.is_absolute() or target.name != name or target.parent == target:
+        raise ValueError("Select a new absolute destination with the exact official asset filename")
+    try:
+        directory = target.parent
+        if not directory.is_dir() or directory.resolve(strict=True) != directory:
+            raise ValueError("Destination directory must exist without filesystem aliases")
+        target.lstat()
+    except FileNotFoundError:
+        pass
+    except ValueError:
+        raise
+    except OSError:
+        raise _distribution_error("distribution_path") from None
+    else:
+        raise _distribution_error("distribution_exists")
+
+    _remaining(deadline, token)
+    size, expected = _official_asset(release_version, name, deadline, token)
+    if size > max_bytes:
+        raise _distribution_error("distribution_exceeds_consent")
+    _remaining(deadline, token)
+
+    temporary = None
+    identity = None
+    published = False
+    try:
+        fd, location = tempfile.mkstemp(
+            prefix=".modelito-ollama-", suffix=".partial", dir=str(directory),
+        )
+        temporary = Path(location)
+        stat_open = os.fstat(fd)
+        identity = (stat_open.st_dev, stat_open.st_ino)
+        digest = hashlib.sha256()
+        transferred = 0
+        with os.fdopen(fd, "wb") as output:
+            if on_progress is not None:
+                on_progress(0, size)
+            request = Request(
+                _RELEASE_ASSETS + release_version + "/" + name,
+                headers={"Accept": "application/octet-stream",
+                         "Accept-Encoding": "identity", "User-Agent": "modelito"},
+                method="GET",
+            )
+            with urlopen(
+                request, timeout=_remaining(deadline, token),
+                cancellation=token, follow_redirects=True, use_proxies=False,
+                allowed_redirect_hosts=_RELEASE_DOWNLOAD_HOSTS,
+            ) as response:
+                if response.status != 200 or response.headers.get("Content-Encoding") not in (None, "identity"):
+                    raise _distribution_error("distribution_transfer")
+                while transferred < size:
+                    _remaining(deadline, token)
+                    chunk = response.read(min(1024 * 1024, size - transferred))
+                    _remaining(deadline, token)
+                    if not chunk:
+                        raise _distribution_error("distribution_size")
+                    output.write(chunk)
+                    digest.update(chunk)
+                    transferred += len(chunk)
+                    if on_progress is not None:
+                        on_progress(transferred, size)
+                if response.read(1):
+                    raise _distribution_error("distribution_size")
+            output.flush()
+            os.fsync(output.fileno())
+            if (os.fstat(output.fileno()).st_dev,
+                    os.fstat(output.fileno()).st_ino) != identity:
+                raise _distribution_error("distribution_changed")
+        _remaining(deadline, token)
+        if digest.hexdigest() != expected:
+            raise _distribution_error("distribution_digest")
+        if (
+            directory.resolve(strict=True) != directory
+            or (temporary.lstat().st_dev, temporary.lstat().st_ino) != identity
+        ):
+            raise _distribution_error("distribution_changed")
+        # os.link refuses an existing target, including an unrelated file
+        # created while the download was in flight; unlike os.replace it
+        # cannot erase a prior installer or a completed user download.
+        os.link(temporary, target, follow_symlinks=False)
+        published = True
+        temporary.unlink()
+        temporary = None
+        if (
+            not _ordinary_file(target.lstat())
+            or (target.stat().st_dev, target.stat().st_ino) != identity
+        ):
+            raise _distribution_error("distribution_changed")
+        _remaining(deadline, token)
+        return expected
+    except (RuntimeCancelledError, RuntimeOperationError):
+        raise
+    except Exception:
+        _remaining(deadline, token)
+        raise _distribution_error("distribution_transfer") from None
+    finally:
+        if temporary is not None and identity is not None:
+            _owned_download_temp(temporary, identity)
+        # A successfully linked target is never unlinked on an ambiguous
+        # post-publish failure. The caller must reinspect it explicitly.
 
 
 def resume_installation(
