@@ -6,8 +6,6 @@ All fixtures are synthetic. No real installer or GUI program is executed.
 from __future__ import annotations
 
 import hashlib
-import os
-from pathlib import Path
 import subprocess
 import time
 
