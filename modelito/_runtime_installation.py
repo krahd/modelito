@@ -536,6 +536,42 @@ def download_installation_distribution(
         # post-publish failure. The caller must reinspect it explicitly.
 
 
+
+def _verify_windows_installer_signature(path: Path, deadline: float, token: CancellationToken) -> None:
+    """Verify a valid native Authenticode signature without executing the asset."""
+    root = Path(os.environ.get("SystemRoot", ""))
+    if not root.is_absolute():
+        raise _distribution_error("distribution_signature")
+    powershell = root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    env = {
+        key: os.environ[key] for key in
+        ("SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
+        if key in os.environ
+    }
+    env["MODELITO_VERIFIED_INSTALLER"] = str(path)
+    fixed_command = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$sig = Get-AuthenticodeSignature -LiteralPath $env:MODELITO_VERIFIED_INSTALLER; "
+        "if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate) { exit 1 }; "
+        "[Console]::WriteLine('signature_valid'); exit 0"
+    )
+    try:
+        result = subprocess.run(
+            [str(powershell), "-NoLogo", "-NoProfile", "-NonInteractive",
+             "-Command", fixed_command],
+            env=env, cwd=str(path.parent), stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=min(_remaining(deadline, token), 120.0), check=False,
+        )
+        _remaining(deadline, token)
+    except (RuntimeCancelledError, RuntimeOperationError):
+        raise
+    except (OSError, subprocess.TimeoutExpired):
+        raise _distribution_error("distribution_signature") from None
+    if result.returncode != 0 or result.stdout.strip() != "signature_valid":
+        raise _distribution_error("distribution_signature")
+
+
 def resume_installation(
     manager: RuntimeManager, plan: RuntimeInstallPlan, expected_executable: str,
     release_version: str, user_step_completed: bool, timeout: float,
