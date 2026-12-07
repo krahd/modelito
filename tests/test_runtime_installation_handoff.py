@@ -15,6 +15,15 @@ from modelito import _runtime_installation as installation
 from modelito.runtime import CancellationToken, RuntimeCancelledError, RuntimeManager, RuntimeOperationError
 
 
+@pytest.fixture(autouse=True)
+def trusted_os_path(tmp_path, monkeypatch):
+    # No real PowerShell or native installer is ever invoked by this suite.
+    monkeypatch.setattr(
+        installation, "_native_windows_powershell",
+        lambda: (tmp_path / "trusted" / "powershell.exe", tmp_path / "trusted"),
+    )
+
+
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     manager = RuntimeManager(endpoint="http://127.0.0.1:11434", application_id="handoff")
@@ -144,7 +153,7 @@ def test_mac_os_uses_system_launcher_not_shell_or_provider_credentials(setup, mo
 def test_native_authenticode_uses_fixed_command_and_minimal_environment(tmp_path, monkeypatch):
     path = tmp_path / "OllamaSetup.exe"
     path.write_text("synthetic", encoding="utf-8")
-    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setenv("SystemRoot", "/malicious-ambient-root")
     monkeypatch.setenv("OPENAI_API_KEY", "private-secret")
     observed = []
 
@@ -160,6 +169,7 @@ def test_native_authenticode_uses_fixed_command_and_minimal_environment(tmp_path
     assert "-NonInteractive" in command and "-NoProfile" in command
     assert str(path) not in " ".join(command)
     assert options["env"]["MODELITO_VERIFIED_INSTALLER"] == str(path)
+    assert options["env"]["SystemRoot"] == str(tmp_path / "trusted")
     assert "OPENAI_API_KEY" not in options["env"]
 
 
