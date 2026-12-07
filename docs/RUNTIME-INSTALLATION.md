@@ -132,9 +132,14 @@ hosts outside an explicit GitHub HTTPS allowlist are prohibited. A changed
 GitHub asset delivery host must be reviewed rather than silently followed.
 
 Data is written to a unique private partial file in the target directory.
-A complete transfer must match the published byte count and SHA-256 before
-an exclusive hard-link publication, which cannot overwrite an existing user
-file. The temporary name is removed only when its identity is still known;
+A complete transfer must match the published byte count and SHA-256. The
+flushed staging file is independently read back through its held descriptor,
+under the same deadline, and must match the digest and unchanged descriptor
+identity before exclusive hard-link publication. The operation also checks
+the published size, identity and observed modification time. These checks
+detect ordinary staging corruption, not arbitrary concurrent modification by
+another process running as the same user; validation before a later use remains
+necessary. Publication cannot overwrite an existing user file. The temporary name is removed only when its identity is still known;
 uncertain replacement or post-publication cleanup failures are not labelled
 successful. The routine uses no installer shell, package manager, elevation,
 browser or user preference mutation. Running it on an application-controlled

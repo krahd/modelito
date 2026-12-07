@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 16:07
+Last updated: 2026-12-07 16:26
 
 ## Project purpose
 
@@ -11,6 +11,16 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+**Staging integrity candidate:** the explicit official distribution download
+re-reads its flushed staging file through the held descriptor under the same
+deadline, compares both transport and staged SHA-256 to official metadata,
+and checks observed publication identity, size and modification time. This
+rejects same-inode content changes during transfer without claiming protection
+against arbitrary same-user modification after verification. New offline
+rewrite/append regressions are awaiting exact-head CI. No installer execution,
+release or public pin changes. The previous #86 canonical main CI passed all
+eight applicable jobs.
 
 **Installer handoff security (#85, merged):** native local NTFS handles
 pin ancestors and the read-only-sharing file across exact digest and
@@ -766,4 +776,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 16:07
+Last updated: 2026-12-07 16:26

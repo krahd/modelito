@@ -177,6 +177,36 @@ def test_download_cannot_overwrite_racing_user_file(runtime, peer, tmp_path):
     assert not list(tmp_path.glob(".modelito-*.partial"))
 
 
+@pytest.mark.parametrize("mutation", ["rewrite", "append"])
+def test_download_rejects_same_inode_staging_mutation(runtime, peer, tmp_path, mutation):
+    # A full 1 MiB block exceeds the file buffer, so the callback can
+    # modify actual previously written bytes without replacing the file.
+    payload = b"a" * (1024 * 1024 + 32)
+    peer.update(bytes=payload, size=len(payload), digest=hashlib.sha256(payload).hexdigest())
+    changed = []
+
+    def tamper(received, total):
+        if received == 1024 * 1024:
+            partial, = tmp_path.glob(".modelito-*.partial")
+            before = partial.stat()
+            with partial.open("r+b") as stream:
+                if mutation == "rewrite":
+                    stream.write(b"wrong")
+                else:
+                    # Extend past the final expected write.
+                    stream.seek(total)
+                    stream.write(b"extra")
+            after = partial.stat()
+            assert (before.st_dev, before.st_ino) == (after.st_dev, after.st_ino)
+            changed.append(received)
+
+    with pytest.raises(RuntimeOperationError) as error:
+        download(runtime, tmp_path, max_bytes=len(payload), on_progress=tamper)
+    assert error.value.code in {"distribution_changed", "distribution_digest"}
+    assert changed == [1024 * 1024]
+    assert not list(tmp_path.iterdir())
+
+
 def test_download_callback_error_is_not_fabricated_success(runtime, peer, tmp_path):
     def callback(_received, _total):
         raise RuntimeError("private UI exception")
