@@ -482,7 +482,7 @@ def download_installation_distribution(
             with urlopen(
                 request, timeout=_remaining(deadline, token),
                 cancellation=token, follow_redirects=True, use_proxies=False,
-                allowed_redirect_hosts=_RELEASE_DOWNLOAD_HOSTS,
+                strict_ndjson=True, allowed_redirect_hosts=_RELEASE_DOWNLOAD_HOSTS,
             ) as response:
                 if response.status != 200 or response.headers.get("Content-Encoding") not in (None, "identity"):
                     raise _distribution_error("distribution_transfer")
