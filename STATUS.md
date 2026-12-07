@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 16:26
+Last updated: 2026-12-07 17:14
 
 ## Project purpose
 
@@ -18,7 +18,7 @@ deadline, compares both transport and staged SHA-256 to official metadata,
 and checks observed publication identity, size and modification time. This
 rejects same-inode content changes during transfer without claiming protection
 against arbitrary same-user modification after verification. New offline
-rewrite/append regressions are awaiting exact-head CI. No installer execution,
+rewrite/append and final-progress/sync cancellation regressions await exact-head CI. The cancellation checks prevent an unnecessary terminal read or sync after cancellation and retain cancellation precedence over digest checks. No installer execution,
 release or public pin changes. The previous #86 canonical main CI passed all
 eight applicable jobs.
 
@@ -776,4 +776,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 16:26
+Last updated: 2026-12-07 17:14

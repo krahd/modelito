@@ -503,10 +503,15 @@ def download_installation_distribution(
                     transferred += len(chunk)
                     if on_progress is not None:
                         on_progress(transferred, size)
+                # Honour cancellation at the last progress callback before
+                # reading the terminal boundary or syncing the staged file.
+                _remaining(deadline, token)
                 if response.read(1):
                     raise _distribution_error("distribution_size")
+            _remaining(deadline, token)
             output.flush()
             os.fsync(output.fileno())
+            _remaining(deadline, token)
             # The transfer hash authenticates received bytes, not necessarily
             # the staged file. A progress callback or concurrent writer could
             # change an already written region without replacing its inode.
@@ -529,8 +534,10 @@ def download_installation_distribution(
                     raise _distribution_error("distribution_changed")
                 readback.update(block)
                 checked += len(block)
+            extra = output.read(1)
+            _remaining(deadline, token)
             if (
-                output.read(1)
+                extra
                 or _file_identity(os.fstat(output.fileno())) != _file_identity(written)
             ):
                 raise _distribution_error("distribution_changed")

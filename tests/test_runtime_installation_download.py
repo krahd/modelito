@@ -163,6 +163,43 @@ def test_download_cancellation_prevents_publication(runtime, peer, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("invalid_digest", [False, True])
+def test_final_progress_cancel_skips_sync(runtime, peer, tmp_path, monkeypatch, invalid_digest):
+    if invalid_digest:
+        peer["digest"] = "0" * 64
+    token = CancellationToken()
+    syncs = []
+
+    def sync(fd):
+        syncs.append(fd)
+
+    def cancel(received, total):
+        if received == total:
+            token.cancel()
+
+    monkeypatch.setattr(installation.os, "fsync", sync)
+    with pytest.raises(RuntimeCancelledError):
+        download(runtime, tmp_path, cancellation=token, on_progress=cancel)
+    assert syncs == []
+    assert not list(tmp_path.iterdir())
+
+
+def test_cancel_during_sync_precedes_digest_error(runtime, peer, tmp_path, monkeypatch):
+    peer["digest"] = "0" * 64
+    token = CancellationToken()
+    syncs = []
+
+    def sync(fd):
+        syncs.append(fd)
+        token.cancel()
+
+    monkeypatch.setattr(installation.os, "fsync", sync)
+    with pytest.raises(RuntimeCancelledError):
+        download(runtime, tmp_path, cancellation=token)
+    assert len(syncs) == 1
+    assert not list(tmp_path.iterdir())
+
+
 def test_download_cannot_overwrite_racing_user_file(runtime, peer, tmp_path):
     target = tmp_path / NAME
 
