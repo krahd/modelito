@@ -72,3 +72,40 @@ managed process lifecycle, native GUI/gameplay, serving-store identity, hosted
 provider or public release acceptance. Those gates retain their existing owners.
 Bind a retained workflow artifact to its exact commit/run and tested package;
 do not treat this document or a fixture report as a native run.
+
+
+## Disposable public hosted Linux acceptance candidate
+
+The explicitly gated `Native Ollama — isolated public hosted Linux` workflow
+is a separate real-runtime acceptance path on standard GitHub-hosted Ubuntu.
+It is not a self-hosted run and never uses the user's machine. Ordinary PRs
+do not run it; the dedicated same-repository test branch or an affirmative
+manual input selects it. The repository must remain public so the standard
+runner is free; there are no paid services, credentials, or artifact uploads.
+
+It uses the exact official v0.40.18 amd64 release archive, published SHA-256,
+and the official qwen3:0.6b tag (manifest digest prefix 7df6b6e09427).
+The staged file is verified using the installation facade before extracting
+into a fresh private directory, without sudo or installer scripts. The
+actual installed CLI version is checked. A real local managed process,
+private model store, explicitly cancelled pull, independently restarted
+owned process, explicit complete pull, actual manifest digest, and existing
+typed/legacy native inference runner are exercised. For this exact runtime
+release, the authoritative named tag is under
+`manifests-v2/ollama.com/library/qwen3/0.6b`, with a content-addressed
+`blobs/sha256-<digest>` target or copy. The old `manifests` tree may
+contain a different downgrade anchor. The acceptance check verifies the
+v2 tag's exact relationship to the same-store blob and its full reported
+SHA-256, without falling back to the legacy anchor. This follows the
+upstream [manifest paths](https://github.com/ollama/ollama/blob/v0.40.18/manifest/paths.go)
+and [manifest storage](https://github.com/ollama/ollama/blob/v0.40.18/manifest/manifest.go).
+It is an isolated-store observation, not atomic model identity. The test-owned process
+handle is captured only for bounded cleanup, never to infer exclusive
+authority for ordinary callers. The regular library stop must preserve
+the established service.
+
+This is Linux archive-install and isolated CPU runtime evidence only.
+System-wide installers, OS signatures, updates, macOS/Windows, real desktop
+first-run, paid Responses, and public release authorisation remain separate.
+The report is printed to the run log; no model, executable or generated
+answer text is uploaded.

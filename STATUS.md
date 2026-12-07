@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-06 14:18
+Last updated: 2026-12-06 21:03
 
 ## Project purpose
 
@@ -99,7 +99,7 @@ verification. Neither operation downloads, executes an installer, starts a
 runtime or changes a release pin. The artifact digest is not OS signature
 verification or proof of the installed executable's provenance. Native
 installer execution, platform trust and consumer integration remain gated.
-Full candidate CI is required; no new runtime dependency or provider is added.
+PR #71 is integrated with all eight applicable PR and eight main-push checks passing; no new runtime dependency or provider is added. The isolated hosted Linux native acceptance candidate is separate test infrastructure, using a standard public GitHub-hosted runner and the exact official stable archive in a private disposable directory. The first hosted run verified the official archive digest but failed native CLI version verification before pull/inference; the ordinary Windows regression also failed the independent wrong-digest classification. The focused follow-up retains the exact hash and change checks while separating Windows pathname and descriptor timestamp baselines, and records bounded diagnostic classifications from the actual native CLI probe. All ordinary CI including Windows and the SDK comparison passed at `64b28d5f…`. The exact native run still failed before pull/inference: the actual CLI probe exited 2, panicked and reported missing HOME. The focused repair supplies a disposable HOME/USERPROFILE and temporary location to the existing single isolated version probe; regression tests cover real synthetic execution, cleanup on success/failure and inability to create the home. At `8d83dd32…` all applicable ordinary checks and the SDK comparison passed. The native run verified client version 0.40.18, owned service startup, explicit cancellation without a completed result, empty inventory reconciliation, and a complete pull; both test-owned direct children exited. It then failed the harness's legacy manifest digest check. The exact upstream release uses an authoritative manifests-v2 tag linked to a content-addressed blob, with a separate legacy downgrade anchor. The focused test-only correction verifies the exact v2 name and same-store blob with the full reported digest; new tests reject wrong, missing and redirected evidence. Fresh exact-head CI and native inference acceptance remain required. BatLLM #107 integrated the explicit same-plan user-step resume and its post-merge CI, multiplatform and dependency audit succeeded.
 
 The migration is additive until verified replacements are activated and the
 superseded implementations are removed from BatLLM. Its ordinary download A4
@@ -665,4 +665,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-06 14:18
+Last updated: 2026-12-06 21:03

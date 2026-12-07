@@ -1,0 +1,61 @@
+name: Native Ollama — isolated public hosted Linux
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-hosted-linux.yml'
+      - 'scripts/check_hosted_native_ollama.py'
+  workflow_dispatch:
+    inputs:
+      allow_native:
+        description: 'Allow real official archive and qwen3:0.6b download on a disposable public hosted Linux runner'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-hosted-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-linux:
+    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_native) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/hosted-native-ollama-linux-20261206')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Confirm disposable standard hosted runner
+        env:
+          ACCEPTANCE_RUNNER: ${{ runner.environment }}
+        run: test "$ACCEPTANCE_RUNNER" = github-hosted
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+      - name: Build and verify exact installed Modelito wheel
+        run: |
+          python -m pip install build twine
+          python -m build --outdir "$RUNNER_TEMP/modelito-native-dist"
+          python -m twine check "$RUNNER_TEMP/modelito-native-dist"/*
+          python -m venv "$RUNNER_TEMP/modelito-native-venv"
+          "$RUNNER_TEMP/modelito-native-venv/bin/python" -m pip install --no-deps "$RUNNER_TEMP/modelito-native-dist"/*.whl
+          "$RUNNER_TEMP/modelito-native-venv/bin/python" -m pip install psutil
+          "$RUNNER_TEMP/modelito-native-venv/bin/python" -m pip check
+          "$RUNNER_TEMP/modelito-native-venv/bin/python" -I scripts/check_built_package.py
+      - name: Download exact official Linux archive
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/modelito-native-release"
+          curl --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 420 --max-filesize 1648243083 \
+            'https://github.com/ollama/ollama/releases/download/v0.40.18/ollama-linux-amd64.tar.zst' \
+            --output "$RUNNER_TEMP/modelito-native-release/ollama-linux-amd64.tar.zst"
+      - name: Exercise real native Ollama in a private disposable store
+        env:
+          MODELITO_ACCEPTANCE_RUNNER: ${{ runner.environment }}
+        run: |
+          "$RUNNER_TEMP/modelito-native-venv/bin/python" -I scripts/check_hosted_native_ollama.py \
+            --allow-native --root "$RUNNER_TEMP/modelito-native-acceptance" \
+            --artifact "$RUNNER_TEMP/modelito-native-release/ollama-linux-amd64.tar.zst"
