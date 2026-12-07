@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import os
+import subprocess
 from pathlib import Path
 
 from unittest.mock import Mock
@@ -118,3 +119,135 @@ def test_removal_stops_on_wrong_running_delete_failure(store_layout):
     with pytest.raises(hosted.AcceptanceFailure, match="running_delete_wrong_failure"):
         hosted.verify_model_removal(runtime, model, store, {})
     runtime.unload.assert_not_called()
+
+
+@pytest.fixture
+def macos_stage(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    install = root / "install"
+    install.mkdir()
+    artifact = root / hosted.MAC_ASSET
+    artifact.touch()
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        assert kwargs["timeout"] > 0
+        if command[:2] == ["/usr/bin/hdiutil", "attach"]:
+            assert "-readonly" in command and "-nobrowse" in command
+            (root / "mounted-dmg" / "Ollama.app").mkdir()
+        elif command[0] == "/usr/bin/ditto":
+            cli = install / "Ollama.app" / "Contents" / "Resources" / "ollama"
+            cli.parent.mkdir(parents=True)
+            cli.touch()
+        if command == ["/usr/sbin/spctl", "--status"]:
+            return subprocess.CompletedProcess(command, 0, stdout="assessments enabled\n")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(hosted.subprocess, "run", run)
+    return root, install, artifact, commands, run
+
+
+def test_macos_private_dmg_checks_signature_and_gatekeeper(macos_stage):
+    root, install, artifact, commands, _ = macos_stage
+    report = {}
+    cli = hosted.install_macos_dmg(artifact, install, root, report)
+    assert cli == install / "Ollama.app" / "Contents" / "Resources" / "ollama"
+    assert report == {"macos_signature_integrity": True, "macos_gatekeeper_enabled": True,
+                      "macos_gatekeeper_accepted": True}
+    assert [cmd[0] for cmd in commands] == [
+        "/usr/bin/hdiutil", "/usr/bin/ditto", "/usr/bin/hdiutil",
+        "/usr/bin/codesign", "/usr/bin/codesign", "/usr/sbin/spctl", "/usr/sbin/spctl",
+    ]
+    assert commands[2] == ["/usr/bin/hdiutil", "detach", str(root / "mounted-dmg")]
+
+
+def test_macos_dmg_detached_on_copy_failure(macos_stage, monkeypatch):
+    root, install, artifact, commands, run = macos_stage
+
+    def fail_copy(command, **kwargs):
+        if command[0] == "/usr/bin/ditto":
+            raise subprocess.CalledProcessError(1, command)
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(hosted.subprocess, "run", fail_copy)
+    with pytest.raises(subprocess.CalledProcessError):
+        hosted.install_macos_dmg(artifact, install, root, {})
+    assert commands[-1] == ["/usr/bin/hdiutil", "detach", str(root / "mounted-dmg")]
+    assert not any(cmd[0] == "/usr/bin/codesign" for cmd in commands)
+
+
+def test_macos_dmg_fails_closed_on_gatekeeper_rejection(macos_stage, monkeypatch):
+    root, install, artifact, _, run = macos_stage
+
+    def reject(command, **kwargs):
+        if command[:2] == ["/usr/sbin/spctl", "--assess"]:
+            return subprocess.CompletedProcess(command, 1)
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(hosted.subprocess, "run", reject)
+    report = {}
+    with pytest.raises(hosted.AcceptanceFailure, match="native_gatekeeper_not_accepted"):
+        hosted.install_macos_dmg(artifact, install, root, report)
+    assert report == {"macos_signature_integrity": True, "macos_gatekeeper_enabled": True,
+                      "macos_gatekeeper_accepted": False}
+
+
+def test_macos_dmg_disabled_gatekeeper_is_not_acceptance(macos_stage, monkeypatch):
+    root, install, artifact, commands, run = macos_stage
+
+    def disabled(command, **kwargs):
+        if command == ["/usr/sbin/spctl", "--status"]:
+            return subprocess.CompletedProcess(command, 0, stdout="assessments disabled\n")
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(hosted.subprocess, "run", disabled)
+    report = {}
+    with pytest.raises(hosted.AcceptanceFailure, match="native_gatekeeper_not_enabled"):
+        hosted.install_macos_dmg(artifact, install, root, report)
+    assert report == {"macos_signature_integrity": True, "macos_gatekeeper_enabled": False}
+    assert not any(cmd[:2] == ["/usr/sbin/spctl", "--assess"] for cmd in commands)
+
+
+@pytest.mark.parametrize(("mac", "budget"), [(False, 15), (True, 60)])
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_native_cli_single_bounded_probe(tmp_path, monkeypatch, mac, budget, timed_out):
+    from types import SimpleNamespace
+
+    cli = tmp_path / "ollama"
+    calls = []
+
+    def execute(command, **kwargs):
+        calls.append((command, kwargs))
+        if timed_out:
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return subprocess.CompletedProcess(
+            command, 0, stdout="", stderr="Warning: client version is " + hosted.RELEASE,
+        )
+
+    class Preflight:
+        def resume_installation(self, plan, **kwargs):
+            assert plan == "same-plan"
+            assert kwargs == {
+                "expected_executable": str(cli), "release_version": hosted.RELEASE,
+                "user_step_completed": True, "timeout": budget,
+            }
+            try:
+                hosted.subprocess.run([str(cli), "--version"], timeout=budget)
+            except subprocess.TimeoutExpired:
+                return SimpleNamespace(status="unknown", client_version=None,
+                                       failure=SimpleNamespace(code="installation_probe_timeout"))
+            return SimpleNamespace(status="verified", client_version=hosted.RELEASE, failure=None)
+
+    monkeypatch.setattr(hosted.subprocess, "run", execute)
+    report = {}
+    if timed_out:
+        with pytest.raises(hosted.AcceptanceFailure, match="native_cli_unverified"):
+            hosted.verify_native_cli(Preflight(), "same-plan", cli, mac, report)
+        assert report["installation"]["failure"] == "installation_probe_timeout"
+        assert report["cli_probe_evidence"] == {"timed_out": True, "timeout_seconds": budget}
+    else:
+        hosted.verify_native_cli(Preflight(), "same-plan", cli, mac, report)
+        assert report["cli_probe_evidence"]["expected_client_lines"] == 1
+        assert report["cli_probe_evidence"]["timeout_seconds"] == budget
+    assert calls == [([str(cli), "--version"], {"timeout": budget})]
