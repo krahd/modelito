@@ -543,7 +543,7 @@ def download_installation_distribution(
 def _native_windows_powershell() -> tuple[Path, Path]:
     """Resolve trusted system PowerShell through the Win32 API, not PATH/env."""
     try:
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
         get_directory = kernel.GetSystemDirectoryW
         get_directory.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
         get_directory.restype = ctypes.c_uint
