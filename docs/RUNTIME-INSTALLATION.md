@@ -173,8 +173,9 @@ assert pending.status == "awaiting_user"
 A Windows handoff first revalidates the official release metadata, exact
 staged bytes and SHA-256, requires a native Authenticode status of
 `Valid` from the system PowerShell in a fixed command without inherited
-API keys or proxies, then rechecks the exact staged bytes before the
-explicit ShellExecute/open action. The OS may display SmartScreen, installer
+API keys or proxies, then rechecks the exact staged bytes before a native system
+PowerShell Start-Process handoff in a scrubbed environment. The OS may display
+SmartScreen, installer
 consent or other dialogs. Successful ShellExecute is **not** successful
 installation. Failure to establish native signature trust blocks the
 handoff; no signature bypass, alternate installer, remote target or
