@@ -336,3 +336,53 @@ def test_windows_zip_valid_member_plan(tmp_path):
         assert [parts for _, parts in hosted.windows_zip_members(source)] == [
             ["ollama.exe"], ["lib", "ollama", "runner.exe"],
         ]
+
+
+
+def test_windows_restart_reuses_endpoint_and_state(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    report = {}
+    managers = []
+    initial = SimpleNamespace(pid=101, operation_id="old")
+    replacement = SimpleNamespace(pid=102, operation_id="new")
+    state = {"receipt": initial, "alive": False}
+
+    @contextmanager
+    def server(root, label, report, *, runtime):
+        managers.append(runtime)
+        if len(managers) == 2:
+            state["receipt"] = replacement
+        state["alive"] = True
+        child = SimpleNamespace(pid=state["receipt"].pid, poll=lambda: None)
+        yield runtime, child
+        state["alive"] = False
+
+    def ownership(target):
+        status = ("matched" if target.application_id == "hosted-native-acceptance"
+                  else "foreign") if state["alive"] else "stale"
+        return SimpleNamespace(receipt_status=status, receipt=state["receipt"],
+                               process_running=state["alive"], listener_matches=state["alive"])
+
+    def start(target, **kwargs):
+        if state["alive"]:
+            return SimpleNamespace(disposition="attached", ownership=ownership(target))
+        return SimpleNamespace(disposition="failed", failure=SimpleNamespace(code="existing_process"))
+
+    def stop(target, **kwargs):
+        return SimpleNamespace(disposition="external_left_running" if state["alive"]
+                               else "already_stopped")
+
+    monkeypatch.setattr(hosted, "owned_server", server)
+    monkeypatch.setattr(hosted._runtime_lifecycle, "_start", start)
+    monkeypatch.setattr(hosted._runtime_lifecycle, "_stop", stop)
+    monkeypatch.setattr(hosted._runtime_lifecycle, "_inspect_lifecycle",
+                        lambda target, **kwargs: SimpleNamespace(ownership=ownership(target)))
+    hosted.verify_windows_restart(tmp_path, report)
+    assert len(managers) == 2 and managers[0] is managers[1]
+    assert report["windows_restart"] == {
+        "same_and_foreign_attach_without_spawn": True, "foreign_stop_preserved": True,
+        "foreign_stale_receipt_preserved": True, "same_endpoint_new_receipt": True,
+        "observed_already_stopped": True,
+    }
