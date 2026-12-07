@@ -76,10 +76,12 @@ def check_native_image_creation(stage, report):
     # Test CreateProcess on an innocuous copy of the native command
     # interpreter, not on the downloaded installer. The fixed command
     # immediately exits; no profile, shell expansion or user data is read.
+    report["native_probe_phase"] = "resolve_system_image"
     _, system_root = _native_windows_powershell()
     source = system_root / "System32" / "cmd.exe"
     probe = stage / "modelito-native-image-probe.exe"
     require(not probe.exists() and source.is_file(), "native_image_probe_path")
+    report["native_probe_phase"] = "copy"
     with source.open("rb") as input_file, probe.open("xb") as output_file:
         shutil.copyfileobj(input_file, output_file)
     env = {
@@ -89,7 +91,9 @@ def check_native_image_creation(stage, report):
     }
     env["SystemRoot"] = str(system_root)
     env["WINDIR"] = str(system_root)
+    report["native_probe_phase"] = "guard"
     with guard_windows_distribution(str(probe)) as guarded:
+        report["native_probe_phase"] = "create_process"
         completed = subprocess.run(
             [guarded, "/d", "/c", "exit", "/b", "0"],
             executable=guarded, cwd=str(system_root), env=env,
@@ -98,24 +102,35 @@ def check_native_image_creation(stage, report):
         )
         require(completed.returncode == 0, "native_guarded_image_creation_failed")
         report["guarded_benign_image_creation"] = True
+    report["native_probe_phase"] = "cleanup"
     probe.unlink()
+    report["native_probe_phase"] = "complete"
 
 
 def run(args, report):
     check_scope(args.allow_native, sys.platform, platform.machine(), os.environ)
+    if args.probe_only:
+        report["scope"] = "hosted_windows_x64_benign_guarded_image_creation"
+        stage = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "modelito-native-image-probe"
+        stage.mkdir(exist_ok=False)
+        check_native_image_creation(stage, report)
+        stage.rmdir()
+        report["result"] = "passed"
+        return
     check_path(args.artifact, Path(os.environ["RUNNER_TEMP"]))
     report["scope"] = "hosted_windows_x64_official_installer_verification"
     manager = RuntimeManager(endpoint="http://127.0.0.1:11434",
                              application_id="hosted-native-acceptance")
     verify_staged(args.artifact, manager, report)
-    check_native_image_creation(args.artifact.parent, report)
     report["result"] = "passed"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-native", action="store_true")
-    parser.add_argument("--artifact", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--artifact", type=Path)
+    mode.add_argument("--probe-only", action="store_true")
     args = parser.parse_args()
     report = {
         "schema_version": 1, "scope": "unverified", "release": RELEASE,
@@ -131,6 +146,9 @@ def main():
             report["failure_code"] = str(exc)
         elif isinstance(exc, RuntimeOperationError):
             report["runtime_failure_code"] = exc.code
+        elif isinstance(exc, OSError):
+            report["native_winerror"] = getattr(exc, "winerror", None)
+            report["native_errno"] = exc.errno
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["result"] == "passed" else 1
 

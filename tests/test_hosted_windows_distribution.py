@@ -155,3 +155,21 @@ def test_benign_image_probe_uses_fixed_command_without_installer(monkeypatch, tm
     assert kwargs["executable"] == command[0] and kwargs["shell"] is False
     assert "OPENAI_API_KEY" not in kwargs["env"]
     assert asset.read_bytes() == b"must not be launched"
+
+
+def test_probe_only_preserves_phase_and_never_verifies_installer(monkeypatch, tmp_path):
+    from argparse import Namespace
+
+    monkeypatch.setattr(hosted, "check_scope", lambda *args: None)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    verify = Mock(side_effect=AssertionError("installer verification not requested"))
+    monkeypatch.setattr(hosted, "verify_staged", verify)
+    def probe(stage, report):
+        assert stage.is_dir() and not list(stage.iterdir())
+        report["native_probe_phase"] = "complete"
+    monkeypatch.setattr(hosted, "check_native_image_creation", probe)
+    report = {}
+    hosted.run(Namespace(allow_native=True, probe_only=True, artifact=None), report)
+    assert report["result"] == "passed"
+    assert report["native_probe_phase"] == "complete"
+    verify.assert_not_called()

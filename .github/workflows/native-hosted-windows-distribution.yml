@@ -62,13 +62,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $venv -I scripts/check_built_package.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify guarded benign native image creation before download
+        env:
+          MODELITO_ACCEPTANCE_RUNNER: ${{ runner.environment }}
+        run: |
+          $temp = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path
+          & "$temp/modelito-native-venv/Scripts/python.exe" -I scripts/check_hosted_windows_distribution.py --allow-native --probe-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Download exact official Windows installer without executing it
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'modelito-native-release'
           New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
           curl.exe --fail --location --proto '=https' --proto-redir '=https' --noproxy '*' --max-time 600 --max-filesize 2100000000 'https://github.com/ollama/ollama/releases/download/v0.40.18/OllamaSetup.exe' --output (Join-Path $stage 'OllamaSetup.exe')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify guarded official asset and benign native image creation
+      - name: Verify guarded official asset
         env:
           MODELITO_ACCEPTANCE_RUNNER: ${{ runner.environment }}
         run: |
