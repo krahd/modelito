@@ -34,12 +34,12 @@ def setup(tmp_path, monkeypatch):
     def signature(path, deadline, token):
         calls["signature"].append(path)
 
-    def open_file(path, operation):
-        calls["open"].append((path, operation))
+    def open_file(path, deadline, token):
+        calls["open"].append(path)
 
     monkeypatch.setattr(installation, "validate_installation_distribution", validate)
     monkeypatch.setattr(installation, "_verify_windows_installer_signature", signature)
-    monkeypatch.setattr(installation.os, "startfile", open_file, raising=False)
+    monkeypatch.setattr(installation, "_open_windows_installer", open_file)
     return manager, asset, calls, digest
 
 
@@ -57,7 +57,7 @@ def test_signed_windows_explicit_handoff_remains_awaiting_user(setup):
     assert plan.action == "install"
     assert calls == {
         "validate": [(asset, "0.40.18")],
-        "signature": [asset], "open": [(str(asset), "open")],
+        "signature": [asset], "open": [asset],
     }
     assert asset.read_bytes() == b"safe unsigned synthetic test fixture"
 
@@ -176,3 +176,28 @@ def test_invalid_authenticode_refuses_handoff_without_private_diagnostics(
         )
     assert result.value.code == "distribution_signature"
     assert "private" not in str(result.value)
+
+
+def test_windows_installer_handoff_has_no_ambient_provider_keys(tmp_path, monkeypatch):
+    path = tmp_path / "OllamaSetup.exe"
+    path.write_text("synthetic", encoding="utf-8")
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setenv("OPENAI_API_KEY", "private-user-credential")
+    seen = []
+
+    def fake(command, **kwargs):
+        seen.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, "handoff_requested\n", "")
+
+    monkeypatch.setattr(installation.subprocess, "run", fake)
+    installation._open_windows_installer(
+        path, time.monotonic() + 5, CancellationToken(),
+    )
+    command, kwargs = seen[0]
+    assert "-NoProfile" in command and "-NonInteractive" in command
+    assert "Start-Process" in " ".join(command)
+    assert str(path) not in " ".join(command)
+    assert kwargs["env"]["MODELITO_VERIFIED_INSTALLER"] == str(path)
+    assert "OPENAI_API_KEY" not in kwargs["env"]
+
+
