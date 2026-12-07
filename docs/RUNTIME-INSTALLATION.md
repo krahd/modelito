@@ -96,3 +96,54 @@ readiness. It never starts a service or repeats the installation.
 Native installer execution, OS signature validation, interactive resume UI
 and BatLLM adoption remain separate work. Fixtures exercise the contract
 without invoking an installer or claiming native acceptance.
+
+
+### Download the exact official installer without executing it
+
+The unreleased distribution candidate adds an explicit, consent-bound operation
+on the existing `RuntimeManager`. It complements the previously implemented
+official SHA-256/size verifier and exact-version user-step resume. It does
+**not** execute or install software and does not automatically choose a
+release, architecture, size budget, destination or provider.
+
+```python
+plan = runtime.plan_installation(action="install")
+# BatLLM presents the selected exact release, size ceiling, destination
+# and download consent. These values come from the application and user.
+verified_sha256 = runtime.download_installation_distribution(
+    plan, destination=absolute_unused_official_asset_path,
+    release_version=exact_stable_release, max_bytes=explicit_ceiling,
+    confirmed=True, timeout=3600, cancellation=token,
+    on_progress=lambda received, total: show_progress(received, total),
+)
+# The result is a staged distribution, not an installation.
+# A separate OS-trust/user-mediated step and exact-version resume still follow.
+```
+
+The asset filename must be exactly the expected platform asset (for example
+`Ollama.dmg`, `OllamaSetup.exe` or the supported Linux amd64/arm64
+`.tar.zst`). The parent directory must exist and be an absolute, non-aliased
+path; the target must not exist. The operation verifies the exact published
+release's GitHub metadata and digest, refuses a distribution larger than the
+user-confirmed bound, then downloads with one deadline, explicit progress and
+cancellation. Ambient proxies, credentials, HTTP downgrades and redirects to
+hosts outside an explicit GitHub HTTPS allowlist are prohibited. A changed
+GitHub asset delivery host must be reviewed rather than silently followed.
+
+Data is written to a unique private partial file in the target directory.
+A complete transfer must match the published byte count and SHA-256 before
+an exclusive hard-link publication, which cannot overwrite an existing user
+file. The temporary name is removed only when its identity is still known;
+uncertain replacement or post-publication cleanup failures are not labelled
+successful. The routine uses no installer shell, package manager, elevation,
+browser or user preference mutation. Running it on an application-controlled
+thread is necessary for a responsive user interface. Application callbacks
+remain ordinary synchronous Python callbacks and cannot be pre-empted by a
+network deadline.
+
+**Unverified:** execution of Windows/macOS interactive installers,
+Authenticode/Gatekeeper handling by the final user, Linux system setup and
+privilege requests, updates preserving state, distribution portability and
+the complete no-technical-knowledge onboarding experience. Those remain
+native/application acceptance gates, rather than being inferred from a
+successful file transfer or a synthetic HTTP fixture.
