@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 08:25
+Last updated: 2026-12-07 12:14
 
 ## Project purpose
 
@@ -48,10 +48,20 @@ Published pins, native acceptance and release authorisation remain unchanged.
 | Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | Native application acceptance and public activation; typed recording remains unsupported |
 | Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | Native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
 | Installation | Read-only discovery, explicit CLI version evidence, official user-mediated setup plans; candidate exact-release asset hash/size verification and exact-version user-step resume | Candidate CI, real installer execution, OS signature/native first-run acceptance and consumer adoption of the new methods; planning is not installation |
-| Windows lifecycle | Internal private NTFS/ACL/handle/receipt/lock components and disposable-child process/restart fixtures | Public lifecycle remains disabled pending its native acceptance/activation gate |
+| Windows lifecycle | Unreleased source now dispatches explicit RuntimeManager start, read-only ownership/lifecycle inspection and conservative non-signalling stop via verified NTFS/ACL/receipt/lock handles | Public-path real Windows CI/native verification and release approval pending; no established-service shutdown authority |
 | Resource guidance | Read-only memory/disk evidence and conservative exact-tag catalogue guidance, adopted by both BatLLM interfaces | Native resource/store/selection evidence; no compatibility or performance guarantee |
 | Hosted typed route | Explicit synchronous `openai-responses` registration, bounded transport and headless BatLLM research consent | Paid/live acceptance, desktop selection and release; legacy `openai` remains Chat Completions; no implicit hosted substitution |
 | Package verification | Wheel built from sdist, isolated no-dependency installation, metadata/capability checks and exact installed Python-source comparison; paired candidate CI | Authorised publication and exact public consumer-pin changes |
+
+The scoped Windows public-lifecycle candidate routes the existing
+`RuntimeManager.start()`, `inspect_ownership()`, `inspect_lifecycle()` and
+conservative `stop()` through the already implemented private NTFS handle
+backend. It never repairs an unsafe DACL, signals established services,
+installs a runtime or substitutes another endpoint. The real hosted Windows
+acceptance harness now invokes these public methods, with tests for direct
+process ownership, stale/foreign receipts, restart and cancelled startup.
+The candidate is not published; exact-head native Windows and normal CI,
+independent review and any genuine platform failures remain open.
 
 The [actual Disk Organiser audit](docs/audits/EXISTING-CONSUMERS-2026-12-04.md)
 verifies selected SDK calls against its pinned 1.4.3, published 1.4.9 and candidate
@@ -632,7 +642,7 @@ winner table.
 
 ## Next steps
 
-Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the Windows owned-tree cleanup for F4, and retain the fail-closed installer boundary until verified. Complete native/application acceptance and the separately authorised verified release, then activate exact consumer pins and remove replaced technical mechanisms. Existing installation, resource, Windows-internal and Responses candidates need their remaining acceptance evidence; further candidate additions do not satisfy unit 5b removal or unit 7 non-technical installation. Preserve BatLLM consent, prompts, retries, histories, records and game policy. Keep the workshop fork deferred until local integration and the public contract are stable. The diagnostic and maintenance tasks below remain relevant without becoming prerequisites for these repairs.
+Priority: verify the explicit Windows public lifecycle candidate on real isolated Windows before source integration; retain conservative established-service shutdown and private-state checks. Complete native/application acceptance and the separately authorised verified release, then activate exact consumer pins and remove replaced technical mechanisms. Existing installation, resource, Windows-internal and Responses candidates need their remaining acceptance evidence; further candidate additions do not satisfy unit 5b removal or unit 7 non-technical installation. Preserve BatLLM consent, prompts, retries, histories, records and game policy. Keep the workshop fork deferred until local integration and the public contract are stable. The diagnostic and maintenance tasks below remain relevant without becoming prerequisites for these repairs.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
@@ -691,4 +701,4 @@ Priority: verify the repaired upstream in BatLLM's candidate matrix, finish the 
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 08:25
+Last updated: 2026-12-07 12:14
