@@ -1,10 +1,12 @@
-"""Explicit installation evidence and official user-mediated setup guidance.
+"""Explicit installation evidence, official bytes and consented OS handoff.
 
-No installer, shell, browser, model download, or service start is executed.
-The explicit distribution verifier reads only official release metadata and a staged file.
+Only a separately user-confirmed handoff may open an OS installer or DMG.
+Discovery, validation, download planning and normal client construction are
+non-executing. Installer handoff is never evidence of successful installation.
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import ipaddress
 import json
@@ -537,17 +539,39 @@ def download_installation_distribution(
 
 
 
+
+def _native_windows_powershell() -> tuple[Path, Path]:
+    """Resolve trusted system PowerShell through the Win32 API, not PATH/env."""
+    try:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_directory = kernel.GetSystemDirectoryW
+        get_directory.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
+        get_directory.restype = ctypes.c_uint
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = get_directory(buffer, len(buffer))
+        if length <= 0 or length >= len(buffer):
+            raise ValueError("native system directory unavailable")
+        system_dir = Path(buffer.value)
+        if not system_dir.is_absolute():
+            raise ValueError("native system directory invalid")
+        powershell = system_dir / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        if not powershell.is_file():
+            raise ValueError("native PowerShell unavailable")
+        return powershell, system_dir.parent
+    except (AttributeError, OSError, ValueError):
+        raise _distribution_error("distribution_signature") from None
+
+
 def _verify_windows_installer_signature(path: Path, deadline: float, token: CancellationToken) -> None:
     """Verify a valid native Authenticode signature without executing the asset."""
-    root = Path(os.environ.get("SystemRoot", ""))
-    if not root.is_absolute():
-        raise _distribution_error("distribution_signature")
-    powershell = root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    powershell, system_root = _native_windows_powershell()
     env = {
         key: os.environ[key] for key in
         ("SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
         if key in os.environ
     }
+    env["SystemRoot"] = str(system_root)
+    env["WINDIR"] = str(system_root)
     env["MODELITO_VERIFIED_INSTALLER"] = str(path)
     fixed_command = (
         "$ErrorActionPreference = 'Stop'; "
@@ -611,15 +635,14 @@ def _recheck_installation_asset(
 
 def _open_windows_installer(path: Path, deadline: float, token: CancellationToken) -> None:
     """Hand off a verified installer without inheriting ambient provider keys."""
-    root = Path(os.environ.get("SystemRoot", ""))
-    if not root.is_absolute():
-        raise _distribution_error("installer_handoff_failed")
-    powershell = root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    powershell, system_root = _native_windows_powershell()
     environment = {
         key: os.environ[key] for key in
         ("SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
         if key in os.environ
     }
+    environment["SystemRoot"] = str(system_root)
+    environment["WINDIR"] = str(system_root)
     environment["MODELITO_VERIFIED_INSTALLER"] = str(path)
     fixed_command = (
         "$ErrorActionPreference = 'Stop'; "
