@@ -1,0 +1,231 @@
+"""Official installer downloads: offline authenticated-metadata and HTTP fixtures.
+
+No real release, installer or model is downloaded or executed.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+from io import BytesIO
+from urllib.request import Request
+
+import pytest
+
+from modelito import _runtime_installation as installation
+from modelito import _http_deadline as transport
+from modelito.runtime import (
+    CancellationToken, RuntimeCancelledError, RuntimeManager, RuntimeOperationError,
+)
+
+PAYLOAD = b"synthetic vendor distribution; not executable" * 3
+VERSION = "0.40.18"
+NAME = "ollama-linux-amd64.tar.zst"
+
+
+@pytest.fixture
+def runtime(monkeypatch):
+    monkeypatch.setattr(installation, "_platform", lambda: "linux")
+    monkeypatch.setattr(installation.platform, "machine", lambda: "x86_64")
+    return RuntimeManager(endpoint="http://127.0.0.1:11434", application_id="test-download")
+
+
+@pytest.fixture
+def peer(monkeypatch):
+    data = {"bytes": PAYLOAD, "size": len(PAYLOAD), "digest": hashlib.sha256(PAYLOAD).hexdigest(),
+            "metadata": [], "requests": [], "status": 200, "encoding": None}
+
+    def metadata(release, name, deadline, token):
+        data["metadata"].append((release, name))
+        assert release == VERSION and name == NAME
+        return data["size"], data["digest"]
+
+    class Response(BytesIO):
+        def __init__(self, payload):
+            super().__init__(payload)
+            self.status = data["status"]
+            self.headers = {"Content-Encoding": data["encoding"]} if data["encoding"] else {}
+
+    @contextmanager
+    def fetch(request, **kwargs):
+        data["requests"].append(request)
+        assert isinstance(request, Request)
+        assert request.full_url == (
+            "https://github.com/ollama/ollama/releases/download/v" + VERSION + "/" + NAME
+        )
+        assert request.get_method() == "GET"
+        assert kwargs["use_proxies"] is False
+        assert kwargs["follow_redirects"] is True
+        assert kwargs["strict_ndjson"] is True  # HTTP framing, not content format
+        assert kwargs["allowed_redirect_hosts"] == installation._RELEASE_DOWNLOAD_HOSTS
+        assert kwargs["timeout"] > 0
+        with Response(data["bytes"]) as result:
+            yield result
+
+    monkeypatch.setattr(installation, "_official_asset", metadata)
+    monkeypatch.setattr(installation, "urlopen", fetch)
+    return data
+
+
+def download(runtime, directory, *, max_bytes=len(PAYLOAD), confirmed=True, **kwargs):
+    path = directory / NAME
+    return runtime.download_installation_distribution(
+        runtime.plan_installation(action="install"),
+        destination=path, release_version=VERSION, max_bytes=max_bytes,
+        confirmed=confirmed, timeout=3, **kwargs,
+    )
+
+
+def test_exact_download_is_verified_then_published_once(runtime, peer, tmp_path):
+    observations = []
+    digest = download(runtime, tmp_path, on_progress=lambda received, total:
+                      observations.append((received, total)))
+    path = tmp_path / NAME
+    assert path.read_bytes() == PAYLOAD
+    assert digest == peer["digest"]
+    assert observations == [(0, len(PAYLOAD)), (len(PAYLOAD), len(PAYLOAD))]
+    assert len(peer["metadata"]) == len(peer["requests"]) == 1
+    assert not list(tmp_path.glob(".modelito-*.partial"))
+
+
+def test_consent_and_max_bytes_fail_before_network(runtime, peer, tmp_path):
+    plan = runtime.plan_installation(action="install")
+    for kwargs in (
+        {"confirmed": False, "max_bytes": len(PAYLOAD)},
+        {"confirmed": 1, "max_bytes": len(PAYLOAD)},
+        {"confirmed": True, "max_bytes": 0},
+        {"confirmed": True, "max_bytes": True},
+    ):
+        with pytest.raises(ValueError):
+            runtime.download_installation_distribution(
+                plan, destination=tmp_path / NAME, release_version=VERSION,
+                timeout=3, **kwargs,
+            )
+    assert peer["metadata"] == peer["requests"] == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_known_asset_size_exceeding_explicit_consent_never_fetches(runtime, peer, tmp_path):
+    with pytest.raises(RuntimeOperationError) as caught:
+        download(runtime, tmp_path, max_bytes=len(PAYLOAD) - 1)
+    assert caught.value.code == "distribution_exceeds_consent"
+    assert len(peer["metadata"]) == 1 and peer["requests"] == []
+    assert not list(tmp_path.iterdir())
+
+
+def test_existing_target_is_untouched_and_blocks_network(runtime, peer, tmp_path):
+    target = tmp_path / NAME
+    target.write_bytes(b"prior verified evidence")
+    with pytest.raises(RuntimeOperationError) as caught:
+        download(runtime, tmp_path)
+    assert caught.value.code == "distribution_exists"
+    assert target.read_bytes() == b"prior verified evidence"
+    assert peer["metadata"] == peer["requests"] == []
+
+
+@pytest.mark.parametrize("change,expected", [
+    ("digest", "distribution_digest"),
+    ("short", "distribution_size"),
+    ("extra", "distribution_size"),
+    ("bad_status", "distribution_transfer"),
+    ("encoding", "distribution_transfer"),
+])
+def test_invalid_vendor_response_never_publishes(runtime, peer, tmp_path, change, expected):
+    if change == "digest":
+        peer["digest"] = "0" * 64
+    elif change == "short":
+        peer["bytes"] = PAYLOAD[:-1]
+    elif change == "extra":
+        peer["bytes"] = PAYLOAD + b"x"
+    elif change == "bad_status":
+        peer["status"] = 403
+    else:
+        peer["encoding"] = "gzip"
+    with pytest.raises(RuntimeOperationError) as error:
+        download(runtime, tmp_path)
+    assert error.value.code == expected
+    assert not (tmp_path / NAME).exists()
+    assert not list(tmp_path.glob(".modelito-*.partial"))
+
+
+def test_download_cancellation_prevents_publication(runtime, peer, tmp_path):
+    token = CancellationToken()
+    events = []
+
+    def cancel(received, total):
+        events.append((received, total))
+        if received == total:
+            token.cancel()
+
+    with pytest.raises(RuntimeCancelledError):
+        download(runtime, tmp_path, cancellation=token, on_progress=cancel)
+    assert events and events[-1][0] == len(PAYLOAD)
+    assert not list(tmp_path.iterdir())
+
+
+def test_download_cannot_overwrite_racing_user_file(runtime, peer, tmp_path):
+    target = tmp_path / NAME
+
+    def publish_race(received, total):
+        if received == total:
+            target.write_bytes(b"other user file")
+
+    with pytest.raises(RuntimeOperationError) as error:
+        download(runtime, tmp_path, on_progress=publish_race)
+    assert error.value.code == "distribution_transfer"
+    assert target.read_bytes() == b"other user file"
+    assert not list(tmp_path.glob(".modelito-*.partial"))
+
+
+def test_download_callback_error_is_not_fabricated_success(runtime, peer, tmp_path):
+    def callback(_received, _total):
+        raise RuntimeError("private UI exception")
+
+    with pytest.raises(RuntimeOperationError) as failure:
+        download(runtime, tmp_path, on_progress=callback)
+    assert failure.value.code == "distribution_transfer"
+    assert "private UI exception" not in str(failure.value)
+    assert not list(tmp_path.iterdir())
+
+
+def test_reject_different_plan_and_filename_before_network(runtime, peer, tmp_path):
+    from dataclasses import replace
+
+    plan = runtime.plan_installation()
+    for changed_plan, target in (
+        (replace(plan, endpoint="http://example.invalid:11434"), tmp_path / NAME),
+        (plan, tmp_path / "install.sh"),
+        (plan, tmp_path / "OllamaSetup.exe"),
+        (plan, tmp_path / "nested" / NAME),
+    ):
+        with pytest.raises((RuntimeOperationError, ValueError)):
+            runtime.download_installation_distribution(
+                changed_plan, destination=target, release_version=VERSION,
+                max_bytes=500, confirmed=True, timeout=3,
+            )
+    assert peer["metadata"] == peer["requests"] == []
+
+
+@pytest.mark.parametrize("redirect", [
+    "http://release-assets.githubusercontent.com/asset",
+    "https://malicious.example.com/asset",
+    "https://localhost:443/asset",
+    "https://release-assets.githubusercontent.com:444/asset",
+    "https://user@release-assets.githubusercontent.com/asset",
+    "https://release-assets.githubusercontent.com/asset\n",
+])
+def test_untrusted_redirect_rejected_before_network(redirect):
+    handler = transport._AllowlistedHTTPSRedirect(installation._RELEASE_DOWNLOAD_HOSTS)
+    request = Request("https://github.com/ollama/ollama/releases/download/v0.40.18/asset")
+    with pytest.raises(ValueError):
+        handler.redirect_request(request, None, 302, "Redirect", {}, redirect)
+
+
+def test_known_https_release_asset_redirect_accepted():
+    handler = transport._AllowlistedHTTPSRedirect(installation._RELEASE_DOWNLOAD_HOSTS)
+    request = Request("https://github.com/ollama/ollama/releases/download/v0.40.18/asset")
+    redirected = handler.redirect_request(
+        request, None, 302, "Redirect", {},
+        "https://release-assets.githubusercontent.com/asset?signature=encoded",
+    )
+    assert redirected.full_url == "https://release-assets.githubusercontent.com/asset?signature=encoded"

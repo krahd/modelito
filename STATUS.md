@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 12:22
+Last updated: 2026-12-07 12:28
 
 ## Project purpose
 
@@ -47,7 +47,7 @@ Published pins, native acceptance and release authorisation remain unchanged.
 | --- | --- | --- |
 | Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | Native application acceptance and public activation; typed recording remains unsupported |
 | Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | Native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
-| Installation | Read-only discovery, explicit CLI version evidence, official user-mediated setup plans; candidate exact-release asset hash/size verification and exact-version user-step resume | Candidate CI, real installer execution, OS signature/native first-run acceptance and consumer adoption of the new methods; planning is not installation |
+| Installation | Read-only discovery, CLI version evidence and official user-mediated plans; exact-release metadata/digest validation, explicit no-overwrite verified distribution download and exact-version user-step resume | Download source candidate CI, actual OS installer/update and signing/native first-run acceptance and consumer adoption; file transfer is not installation |
 | Windows lifecycle | Explicit public RuntimeManager methods now dispatch on Windows to verified NTFS/ACL/receipt/lock native mechanisms; native Ollama candidate acceptance passed PR #80 | Published package release, broader native application acceptance and authorised consumer activation pending; no established-service shutdown authority |
 | Resource guidance | Read-only memory/disk evidence and conservative exact-tag catalogue guidance, adopted by both BatLLM interfaces | Native resource/store/selection evidence; no compatibility or performance guarantee |
 | Hosted typed route | Explicit synchronous `openai-responses` registration, bounded transport and headless BatLLM research consent | Paid/live acceptance, desktop selection and release; legacy `openai` remains Chat Completions; no implicit hosted substitution |
@@ -82,6 +82,17 @@ Its report contains no generated answer, exposed reasoning, raw payload,
 credentials or provider exception text. No billable request has been performed.
 Passing its offline controls cannot satisfy live-account, spending-consent,
 desktop credential-storage or publication gates.
+
+The bounded official-distribution acquisition candidate adds
+`RuntimeManager.download_installation_distribution()`: one explicit user
+confirmation and maximum byte budget, unique absolute target, no overwrite,
+strict GitHub HTTPS redirect allowlist, total-deadline transfer,
+cancellation/progress, official digest verification and private temporary
+publication. It does not execute an installer, elevate permissions or
+declare successful installation; OS user-step and CLI reinspection remain
+separate. Fixture and cross-platform CI are pending, as are actual
+interactive OS and clean-machine acceptance. See
+[installation contract](docs/RUNTIME-INSTALLATION.md).
 
 The [actual Disk Organiser audit](docs/audits/EXISTING-CONSUMERS-2026-12-04.md)
 verifies selected SDK calls against its pinned 1.4.3, published 1.4.9 and candidate
@@ -721,4 +732,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 12:22
+Last updated: 2026-12-07 12:28
