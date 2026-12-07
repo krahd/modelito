@@ -470,13 +470,13 @@ def download_installation_distribution(
             prefix=".modelito-ollama-", suffix=".partial", dir=str(directory),
         )
         temporary = Path(location)
-        stat_open = os.fstat(fd)
-        identity = (stat_open.st_dev, stat_open.st_ino)
-        if not all(identity) or not _ordinary_file(stat_open):
-            raise _distribution_error("distribution_path")
         digest = hashlib.sha256()
         transferred = 0
-        with os.fdopen(fd, "wb") as output:
+        with os.fdopen(fd, "w+b") as output:
+            stat_open = os.fstat(output.fileno())
+            identity = (stat_open.st_dev, stat_open.st_ino)
+            if not all(identity) or not _ordinary_file(stat_open):
+                raise _distribution_error("distribution_path")
             if on_progress is not None:
                 on_progress(0, size)
             request = Request(
@@ -503,19 +503,53 @@ def download_installation_distribution(
                     transferred += len(chunk)
                     if on_progress is not None:
                         on_progress(transferred, size)
+                # Honour cancellation at the last progress callback before
+                # reading the terminal boundary or syncing the staged file.
+                _remaining(deadline, token)
                 if response.read(1):
                     raise _distribution_error("distribution_size")
+            _remaining(deadline, token)
             output.flush()
             os.fsync(output.fileno())
-            if (os.fstat(output.fileno()).st_dev,
-                    os.fstat(output.fileno()).st_ino) != identity:
+            _remaining(deadline, token)
+            # The transfer hash authenticates received bytes, not necessarily
+            # the staged file. A progress callback or concurrent writer could
+            # change an already written region without replacing its inode.
+            if digest.hexdigest() != expected:
+                raise _distribution_error("distribution_digest")
+            written = os.fstat(output.fileno())
+            if (
+                not _ordinary_file(written)
+                or (written.st_dev, written.st_ino) != identity
+                or written.st_size != size
+            ):
                 raise _distribution_error("distribution_changed")
+            output.seek(0)
+            readback = hashlib.sha256()
+            checked = 0
+            while checked < size:
+                _remaining(deadline, token)
+                block = output.read(min(1024 * 1024, size - checked))
+                if not block:
+                    raise _distribution_error("distribution_changed")
+                readback.update(block)
+                checked += len(block)
+            extra = output.read(1)
+            _remaining(deadline, token)
+            if (
+                extra
+                or _file_identity(os.fstat(output.fileno())) != _file_identity(written)
+            ):
+                raise _distribution_error("distribution_changed")
+            if readback.hexdigest() != expected:
+                raise _distribution_error("distribution_digest")
         _remaining(deadline, token)
-        if digest.hexdigest() != expected:
-            raise _distribution_error("distribution_digest")
+        staged = temporary.lstat()
         if (
             directory.resolve(strict=True) != directory
-            or (temporary.lstat().st_dev, temporary.lstat().st_ino) != identity
+            or not _ordinary_file(staged)
+            or (staged.st_dev, staged.st_ino, staged.st_size) != (*identity, size)
+            or (os.name != "nt" and staged.st_mtime_ns != written.st_mtime_ns)
         ):
             raise _distribution_error("distribution_changed")
         # os.link refuses an existing target, including an unrelated file
@@ -524,9 +558,11 @@ def download_installation_distribution(
         os.link(temporary, target, follow_symlinks=False)
         temporary.unlink()
         temporary = None
+        published = target.lstat()
         if (
-            not _ordinary_file(target.lstat())
-            or (target.stat().st_dev, target.stat().st_ino) != identity
+            not _ordinary_file(published)
+            or (published.st_dev, published.st_ino, published.st_size) != (*identity, size)
+            or published.st_mtime_ns != staged.st_mtime_ns
         ):
             raise _distribution_error("distribution_changed")
         return expected
