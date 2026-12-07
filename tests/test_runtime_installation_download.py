@@ -56,6 +56,7 @@ def peer(monkeypatch):
         assert request.get_method() == "GET"
         assert kwargs["use_proxies"] is False
         assert kwargs["follow_redirects"] is True
+        assert kwargs["strict_ndjson"] is True  # HTTP framing, not content format
         assert kwargs["allowed_redirect_hosts"] == installation._RELEASE_DOWNLOAD_HOSTS
         assert kwargs["timeout"] > 0
         with Response(data["bytes"]) as result:
