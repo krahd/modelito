@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 16:20
+Last updated: 2026-12-08 16:30
 
 ## Project purpose
 
@@ -12,9 +12,9 @@ test fallbacks.
 
 ## Current state
 
-Patch release 1.5.1 is in preparation. The public 1.5.0 wheel omits the timeout catalogue. Installed timeout estimates use the built-in fallback. The packaging repair includes the tracked JSON in distributions and compares its installed bytes with the release source.
+**Modelito 1.5.1 is published.** Tag `v1.5.1` points to `ecc2f07f9041e6b12cb23b165bfa7ff46e55101d`. All eight merged-main checks passed. The public sdist and wheel matched PyPI’s SHA-256 values, passed twine and contained the exact tracked timeout catalogue. The wheel SHA-256 is `40142f6463ddf93d50f84cc0b8cd997b3e75dde6ca12a9f40e47b901e5fd2ac4`. A fresh uncached index installation passed dependency checks and matched all 57 package sources. The 1.5.0 public wheel omitted the catalogue, causing its timeout estimator to use the built-in fallback. [PyPI](https://pypi.org/project/modelito/1.5.1/) · [Trusted publishing](https://github.com/krahd/modelito/actions/runs/48142137520)
 
-The 1.5.1 wheel built from the sdist passed twine and installed-source and catalogue verification. With zero registered self-hosted runners, the maintainer fallback passed on Apple Silicon against existing Ollama 0.40.16 and `smollm2:latest`: `python -I scripts/check_native_ollama.py --endpoint http://127.0.0.1:11434 --model smollm2:latest --allow-inference --check-legacy`. No installer, download or update was enabled.
+There were zero registered self-hosted runners. Both the release candidate and freshly installed public wheel passed the maintainer fallback on Apple Silicon with existing Ollama 0.40.16 and `smollm2:latest`: `python -I scripts/check_native_ollama.py --endpoint http://127.0.0.1:11434 --model smollm2:latest --allow-inference --check-legacy`. This exercised typed chat, generate, their streams and legacy compatibility. Installer, download and update controls remained disabled.
 
 **Modelito 1.5.0 is published.** Tag `v1.5.0` points to
 `2cbe013a7783c0f6592f0d0561521fd853203e7f`. All eight merged-main
@@ -844,4 +844,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 16:20
+Last updated: 2026-12-08 16:30
