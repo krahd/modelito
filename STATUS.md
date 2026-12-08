@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 16:07
+Last updated: 2026-12-08 16:20
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-The public 1.5.0 wheel omits the timeout catalogue. Installed timeout estimates use the built-in fallback. The packaging repair includes the tracked JSON in distributions and compares its installed bytes with the release source.
+Patch release 1.5.1 is in preparation. The public 1.5.0 wheel omits the timeout catalogue. Installed timeout estimates use the built-in fallback. The packaging repair includes the tracked JSON in distributions and compares its installed bytes with the release source.
+
+The 1.5.1 wheel built from the sdist passed twine and installed-source and catalogue verification. With zero registered self-hosted runners, the maintainer fallback passed on Apple Silicon against existing Ollama 0.40.16 and `smollm2:latest`: `python -I scripts/check_native_ollama.py --endpoint http://127.0.0.1:11434 --model smollm2:latest --allow-inference --check-legacy`. No installer, download or update was enabled.
 
 **Modelito 1.5.0 is published.** Tag `v1.5.0` points to
 `2cbe013a7783c0f6592f0d0561521fd853203e7f`. All eight merged-main
@@ -842,4 +844,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 16:07
+Last updated: 2026-12-08 16:20
