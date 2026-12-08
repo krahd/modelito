@@ -1,4 +1,4 @@
-# Runtime installation evidence candidate
+# Runtime installation evidence
 
 This bounded installation slice complements the runtime lifecycle API.
 Discovery and planning do not execute installation scripts, package managers,
@@ -101,7 +101,7 @@ without invoking an installer or claiming native acceptance.
 
 ### Download the exact official installer without executing it
 
-The unreleased distribution candidate adds an explicit, consent-bound operation
+Modelito provides an explicit, consent-bound operation
 on the existing `RuntimeManager`. It complements the previously implemented
 official SHA-256/size verifier and exact-version user-step resume. It does
 **not** execute or install software and does not automatically choose a
@@ -183,7 +183,7 @@ the file handle with read sharing only. It rejects reparse traversal, hard
 links, competing write handles and unsupported volumes. The native volume-GUID
 path is hashed, checked by system PowerShell Authenticode and hashed again.
 Direct process creation with both volume-GUID and global-device names failed
-on the hosted Windows VM (WinError 87). This candidate uses the explicit DOS
+on the hosted Windows VM (WinError 87). Modelito uses the explicit DOS
 application path only to create one suspended child, then compares the kernel's
 native image name exactly to the pinned file's native name before resuming its
 initial thread. Rejected or cancelled children are terminated only through

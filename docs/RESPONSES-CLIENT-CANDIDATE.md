@@ -1,4 +1,4 @@
-# Explicit Responses Client candidate
+# Explicit OpenAI Responses Client
 
 Unit 8, bounded non-streaming hosted route. Existing `openai` still selects Chat Completions.
 
@@ -25,15 +25,16 @@ The adapter delegates the existing bounded native transport and output mapping. 
 automatic retries, redirects, tools, continuation, endpoint overrides, ambient proxy or
 provider substitution. Legacy text calls, structured JSON convenience calls, typed
 streaming and model discovery fail explicitly, without a generation attempt. The
-provider is not an embedder. No live request or BatLLM cloud selection is authorised
-by this candidate. Live acceptance, release and downstream integration remain open.
+provider has no embedding capability. The route is available in Modelito 1.5.0.
+The separately approved live acceptance request returned a provider error and
+left live acceptance open. Downstream integration is tracked separately.
 
 
 ## Explicit one-request live acceptance
 
 The repository includes `scripts/check_live_openai_responses.py`, a
 **separately authorised** acceptance entry point for the existing synchronous
-Responses candidate. It is not part of default CI. No hosted call occurs
+Responses route. It runs separately from default CI. No hosted call occurs
 without the literal `--allow-paid` flag, an explicit model identifier, and
 the `OPENAI_API_KEY` environment credential. Never supply the key on the
 command line or commit it to a repository.

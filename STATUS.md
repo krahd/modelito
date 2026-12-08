@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 00:15
+Last updated: 2026-12-08 00:21
 
 ## Project purpose
 
@@ -11,6 +11,16 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+**Modelito 1.5.0 is published.** Tag `v1.5.0` points to
+`2cbe013a7783c0f6592f0d0561521fd853203e7f`. All eight merged-main
+[CI checks](https://github.com/krahd/modelito/actions/runs/47977623187)
+and [PyPI trusted publishing](https://github.com/krahd/modelito/actions/runs/47977936076)
+passed. Both public distributions matched PyPI's SHA-256 digests and
+passed twine. A fresh uncached index install passed `pip check` and an
+exact comparison of all 57 Python package sources. The digest-verified
+public wheel passed typed chat, streaming, recording and replay using the
+private Ollama 0.40.19 runtime. [Public package](https://pypi.org/project/modelito/1.5.0/)
 
 **Native install and upgrade acceptance ([PR #89](https://github.com/krahd/modelito/pull/89)):**
 Ollama 0.40.18 and 0.40.19 passed private Apple Silicon installation, app and
@@ -30,7 +40,7 @@ OpenAI transport returned `ModelitoProviderError`. The content-free report
 does not distinguish HTTP status. Live acceptance remains open and the
 request was not retried.
 
-**Additional capability candidates:** explicit Anthropic Messages and Gemini
+**Additional provider and recording capabilities:** explicit Anthropic Messages and Gemini
 GenerateContent typed text routes and opt-in SQLite recording/replay for
 typed responses and completed event streams. Hosted routes have offline
 contract coverage. The Apple M1 Max Ollama benchmark observed median
@@ -75,9 +85,7 @@ handoff and public release remain unverified.
 
 The [agreed consolidation plan](docs/IMPLEMENTATION-PLAN-2026-12-03.md) remains
 tracked in [#27](https://github.com/krahd/modelito/issues/27) and dependent
-[BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Source implementation through PR #85 is integrated at `82130281e23c42e34e4bcc0eb674b987da2476eb`; all eight main checks passed. The replacement has not been
-published or activated for ordinary BatLLM installations, which still pin
-Modelito 1.4.9.
+[BatLLM #75](https://github.com/krahd/BatLLM/issues/75). Source implementation through PR #85 is integrated at `82130281e23c42e34e4bcc0eb674b987da2476eb`; all eight main checks passed. Modelito 1.5.0 is available on PyPI. BatLLM's published pin remains 1.4.9.
 
 The [5 December adversarial audit](docs/audits/CONSOLIDATION-2026-12-05.md)
 records exact revisions, passing baselines and independently reproduced gaps.
@@ -110,10 +118,10 @@ Published pins, native acceptance and release authorisation remain unchanged.
 | Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | Native application acceptance and public activation; opt-in typed recording available in candidate source |
 | Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | Native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
 | Installation | Read-only discovery, official plans, exact-release SHA256/size and consent-bound non-overwriting download; Windows signed-installer handoff and exact-version reinspection after a manual macOS or Linux step | Interactive first run and upgrade; automatic macOS handoff blocked on object identity |
-| Windows lifecycle | Explicit public RuntimeManager methods now dispatch on Windows to verified NTFS/ACL/receipt/lock native mechanisms; native Ollama candidate acceptance passed PR #80 | Published package release, broader native application acceptance and authorised consumer activation pending; no established-service shutdown authority |
+| Windows lifecycle | Explicit public RuntimeManager methods now dispatch on Windows to verified NTFS/ACL/receipt/lock native mechanisms; native Ollama candidate acceptance passed PR #80 | Broader native application acceptance and authorised consumer activation pending; no established-service shutdown authority |
 | Resource guidance | Read-only memory/disk evidence and conservative exact-tag catalogue guidance, adopted by both BatLLM interfaces | Native resource/store/selection evidence; no compatibility or performance guarantee |
 | Hosted typed route | Explicit synchronous `openai-responses` registration, bounded transport and headless BatLLM research consent | Paid/live acceptance, desktop selection and release; legacy `openai` remains Chat Completions; no implicit hosted substitution |
-| Package verification | Wheel built from sdist, isolated no-dependency installation, metadata/capability checks and exact installed Python-source comparison; paired candidate CI | Authorised publication and exact public consumer-pin changes |
+| Package verification | Wheel built from sdist, isolated no-dependency installation, metadata/capability checks and exact installed Python-source comparison; paired candidate CI | Exact public consumer-pin changes |
 
 Windows process activation [Modelito PR #80](https://github.com/krahd/modelito/pull/80)
 is merged at `cebbdc75319b856418a02460c4650cd552c9b2c0`. Explicit public
@@ -146,7 +154,7 @@ Linux distribution-download CI were verified through PR #84; actual
 interactive OS and clean-machine acceptance remain pending. See
 [installation contract](docs/RUNTIME-INSTALLATION.md).
 
-Merged PR #83 at `840fba43214833bf7d710c8d134bbf8fd27cd0b8` (eight applicable PR and eight main checks passed). The unreleased native installer-handoff source adds
+Merged PR #83 at `840fba43214833bf7d710c8d134bbf8fd27cd0b8` (eight applicable PR and eight main checks passed). The native installer-handoff API provides
 `RuntimeManager.handoff_installation_distribution()`, callable only after
 explicit user approval of a concrete verified official asset. Later hardening replaced the original launch mechanisms. Windows now uses
 Authenticode under a native file guard and checks the suspended child identity.
@@ -245,9 +253,8 @@ fork is deferred until local integration and the public contract are stable.
 
 Published baseline and established surfaces:
 
-- The replacement candidate uses package version `1.5.0`. The latest
-  published release remains `1.4.9`; tag `v1.4.9` identifies
-  `65c7232bd8b13937a1f797ba90bbf78d7a3b9936`.
+- The latest public Modelito release is `1.5.0`. Existing BatLLM installations
+  still declare `1.4.9`.
 - Python 3.10–3.12; MIT licence; hosted SDK dependencies remain optional.
 - Legacy providers include OpenAI, Anthropic/Claude, Gemini and Grok; local
   providers include Ollama, BaseRT, vllm-mlx, oMLX and generic compatible HTTP.
@@ -256,9 +263,8 @@ Published baseline and established surfaces:
   benchmarking and read-only readiness diagnostics remain available.
 - Legacy JSONL and opt-in typed SQLite cassettes each retain their documented
   schemas and replay contracts.
-- Follow-up raw-stream and served-stream cleanup repairs remain unreleased.
-  Detailed historical source/check evidence is retained in PRs, dated audits
-  and the earlier Git snapshots rather than treated as pending implementation.
+- The raw-stream and served-stream cleanup repairs are included in `1.5.0`.
+  PRs and dated audits retain the earlier source and validation evidence.
 
 ## Local runtime policy
 
@@ -709,20 +715,15 @@ Historical release/audit evidence below is retained with its original scope.
 
 ## Pending tasks
 
-- The follow-up raw-stream and server-cleanup repairs remain source-only until
-  a separately authorised patch release. BatLLM's verified published baseline
-  remains 1.4.9; its strict native path is unaffected by these two defects.
 - Monitor BatLLM's 1.4.9 dependency migration. Strict truncated streams and
   in-stream errors now raise; strict `OpenAIProvider` no longer echoes prompts.
   Native cross-platform/install-level application acceptance remains distinct
   from automated checks and is tracked in BatLLM's own `STATUS.md`.
-- Complete native acceptance and release validation of the opt-in typed
-  inference, streaming, downloads and readiness candidates. Continue paired
-  native consumer and installer acceptance, plus the public Windows activation
-  gate after its implemented internal ACL/state/process components. The actual Disk Organiser audit
-  provides bounded consumer evidence; default dispatch and administration
-  targeting still need a separately scoped consumer repair. Keep the legacy
-  `summarize()` contract and published dependency pins unchanged until release.
+- Complete interactive installer acceptance and the macOS file-object-bound
+  handoff. A new live OpenAI acceptance attempt requires separate approval.
+  Consumer activation and legacy removal remain separate. The Disk Organiser
+  audit verifies exercised SDK calls. Default dispatch and administration
+  targeting remain consumer work.
 - Set the `OLLAMA_MODEL` repository variable for the self-hosted Ollama
   integration workflow; the test now fails explicitly when it is missing.
 
@@ -749,7 +750,9 @@ winner table.
 
 ## Next steps
 
-Priority: complete the remaining native installation and hosted-provider acceptance gates while preserving Windows conservative established-service shutdown and private-state checks. Complete native/application acceptance and the separately authorised verified release, then activate exact consumer pins and remove replaced technical mechanisms. Existing installation, resource, Windows-internal and Responses candidates need their remaining acceptance evidence; further candidate additions do not satisfy unit 5b removal or unit 7 non-technical installation. Preserve BatLLM consent, prompts, retries, histories, records and game policy. Keep the workshop fork deferred until local integration and the public contract are stable. The diagnostic and maintenance tasks below remain relevant without becoming prerequisites for these repairs.
+Complete interactive installation and live OpenAI acceptance, preserving the
+explicit installer and conservative lifecycle contracts. Native consumer
+activation and workshop synchronisation are tracked downstream.
 
 1. Capture raw
    Ollama `thinking`/`content` for one failing BatLLM turn with the student's
@@ -807,4 +810,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 00:15
+Last updated: 2026-12-08 00:21

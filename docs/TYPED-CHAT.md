@@ -36,7 +36,7 @@ else:
     outcome = response.status
 ```
 
-The example requires a candidate installation and an existing reachable
+The example requires Modelito 1.5.0 and an existing reachable
 Ollama server/model. It does not install, start, download, or change the model.
 
 The public synchronous signature is:
@@ -143,7 +143,7 @@ adapter cannot honour.
 
 ### Native Ollama controls
 
-The synchronous candidate sends one generation request to the selected native
+The synchronous adapter sends one generation request to the selected native
 route with `stream: false`; event streaming sends `stream: true`.
 It preserves an explicit model and the exact validated history. It does not
 switch to `/v1/chat/completions`, the CLI, a mock provider, or a second model.
