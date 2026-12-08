@@ -325,6 +325,38 @@ def test_windows_zip_rejects_case_collision_and_symlink(tmp_path):
             hosted.windows_zip_members(source)
 
 
+@pytest.mark.parametrize("valid_signature", [True, False])
+def test_windows_archive_requires_bound_cli_signature(tmp_path, monkeypatch, valid_signature):
+    import zipfile
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    archive = tmp_path.resolve() / "official.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("ollama.exe", b"fixture")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    size = archive.stat().st_size
+    monkeypatch.setattr(hosted, "WIN_ASSET_SHA256", digest)
+    monkeypatch.setattr(hosted, "WIN_ASSET_SIZE", size)
+    monkeypatch.setattr(hosted._runtime_installation, "_official_asset", lambda *args: (size, digest))
+    install = tmp_path.resolve() / "private"
+    bound = tmp_path.resolve() / "guarded-cli.exe"
+    guard = Mock(return_value=nullcontext(SimpleNamespace(verification_path=str(bound))))
+    monkeypatch.setattr(hosted, "guard_windows_distribution", guard)
+    signature = Mock(side_effect=None if valid_signature else ValueError("signature"))
+    monkeypatch.setattr(hosted._runtime_installation, "_verify_windows_installer_signature", signature)
+    report = {}
+    if valid_signature:
+        assert hosted.install_windows_zip(archive, install, report) == install / "ollama.exe"
+        assert report["windows_cli_authenticode_valid"]
+    else:
+        with pytest.raises(ValueError, match="signature"):
+            hosted.install_windows_zip(archive, install, report)
+        assert "windows_cli_authenticode_valid" not in report
+    guard.assert_called_once_with(str(install / "ollama.exe"))
+    assert signature.call_args.args[0] == bound
+
+
 def test_windows_zip_valid_member_plan(tmp_path):
     import zipfile
 
