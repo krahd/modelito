@@ -66,24 +66,36 @@ ASSETS = {
 }
 
 
-def verify_host(root: Path) -> None:
-    if sys.platform == "darwin":
-        require(
-            platform.machine() in ("arm64", "x86_64"), "unsupported_macos_architecture"
-        )
+def verify_host(root: Path, expected_hosted_arch: str | None) -> None:
+    system, machine = sys.platform, platform.machine()
+    env = os.environ
+    # Preserve the explicitly invoked local macOS private-prefix test route.
+    # The hosted workflow must always carry a separate native architecture
+    # expectation, including macOS; a hosted mismatch must never fall through
+    # to that local exception.
+    hosted = (
+        expected_hosted_arch is not None
+        or env.get("GITHUB_ACTIONS") == "true"
+        or env.get("MODELITO_INSTALL_RUNNER") is not None
+    )
+    if not hosted and system == "darwin":
+        require(machine in ("arm64", "x86_64"), "unsupported_macos_architecture")
         return
     require(
-        os.environ.get("GITHUB_ACTIONS") == "true"
-        and os.environ.get("MODELITO_INSTALL_RUNNER") == "github-hosted"
-        and os.environ.get("GITHUB_REPOSITORY") == "krahd/modelito"
-        and root.parent == Path(os.environ["RUNNER_TEMP"]).resolve()
-        and (sys.platform, platform.machine())
-        in (("linux", "x86_64"), ("win32", "AMD64")),
+        env.get("GITHUB_ACTIONS") == "true"
+        and env.get("MODELITO_INSTALL_RUNNER") == "github-hosted"
+        and env.get("GITHUB_REPOSITORY") == "krahd/modelito"
+        and env.get("RUNNER_TEMP") is not None
+        and root.parent == Path(env["RUNNER_TEMP"]).resolve()
+        and expected_hosted_arch == machine
+        and (system, machine)
+        in (("linux", "x86_64"), ("darwin", "arm64"),
+            ("darwin", "x86_64"), ("win32", "AMD64")),
         "standard_disposable_hosted_runner_required",
     )
 
 
-def acquire(runtime, plan, root, release, cached_assets, size, digest):
+def acquire(runtime, plan, root, release, cached_assets, size, digest, phase):
     asset_name = ASSETS[sys.platform][0]
     if cached_assets is not None:
         asset = cached_assets / release / asset_name
@@ -94,43 +106,41 @@ def acquire(runtime, plan, root, release, cached_assets, size, digest):
             timeout=180,
         )
         require(observed == digest, "pinned_asset_digest_changed")
+        phase["acquisition"] = "explicit_cached_asset"
     else:
         destination = root / ("official-" + release)
-        destination.mkdir()
+        destination.mkdir(mode=0o700)
         asset = destination / asset_name
-        curl = (
-            Path(os.environ["SystemRoot"]) / "System32" / "curl.exe"
-            if sys.platform == "win32"
-            else Path("/usr/bin/curl")
+        last, events = -1, 0
+
+        def progress(received, total):
+            nonlocal last, events
+            require(
+                type(received) is int and type(total) is int
+                and total == size and 0 <= received <= size
+                and (received == 0 if events == 0 else received > last),
+                "distribution_progress_invalid",
+            )
+            last = received
+            events += 1
+
+        # The actual public installed-wheel acquisition is the path used by
+        # consumer setup. No external downloader, retry or alternate source.
+        observed = runtime.download_installation_distribution(
+            plan, destination=asset, release_version=release,
+            max_bytes=size, confirmed=True, timeout=900,
+            on_progress=progress,
         )
-        subprocess.run(
-            [
-                str(curl),
-                "--disable",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--noproxy",
-                "*",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--max-time",
-                "600",
-                "--max-filesize",
-                str(size),
-                "--output",
-                str(asset),
-                f"https://github.com/ollama/ollama/releases/download/v{release}/{asset_name}",
-            ],
-            check=True,
-            timeout=630,
+        require(observed == digest, "pinned_asset_digest_changed")
+        require(last == size and events >= 2, "distribution_progress_incomplete")
+        require(list(destination.iterdir()) == [asset], "distribution_staging_not_clean")
+        verified = runtime.validate_installation_distribution(
+            plan, artifact=asset, release_version=release, timeout=300,
         )
-        _recheck_installation_asset(
-            asset, digest, time.monotonic() + 180, CancellationToken()
-        )
+        require(verified == digest, "distribution_revalidation_mismatch")
+        phase["acquisition"] = "public_download_and_revalidation"
+        phase["distribution_progress_events"] = events
+        phase["distribution_bytes"] = last
     require(asset.stat().st_size == size, "pinned_asset_size_changed")
     return asset
 
@@ -292,8 +302,10 @@ def sample(runtime, cli, env, stage, store, release, previous, benchmark):
         return digest
 
 
-def run(root, cached_assets, benchmark, report):
-    verify_host(root)
+def run(root, cached_assets, benchmark, report, expected_hosted_arch=None):
+    verify_host(root, expected_hosted_arch)
+    if expected_hosted_arch is not None:
+        require(cached_assets is None and not benchmark, "hosted_acceptance_scope_changed")
     require(
         root.is_absolute() and root.parent.resolve(strict=True) == root.parent,
         "absolute_resolved_parent_required",
@@ -368,7 +380,7 @@ def run(root, cached_assets, benchmark, report):
             plan = runtime.plan_installation(action=action)
             phase = {"action": action, "requested_version": release}
             report["phases"].append(phase)
-            asset = acquire(runtime, plan, root, release, cached_assets, size, sha)
+            asset = acquire(runtime, plan, root, release, cached_assets, size, sha, phase)
             phase["asset_sha256"] = sha
             cli = apply_release(asset, install, stage, sha, env, phase)
             previous_path = os.environ["PATH"]
@@ -405,6 +417,7 @@ def main() -> int:
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--cached-assets", type=Path)
     parser.add_argument("--benchmark", action="store_true")
+    parser.add_argument("--expected-hosted-architecture", choices=("x86_64", "arm64", "AMD64"))
     args = parser.parse_args()
     require(
         args.cached_assets is None or sys.platform == "darwin",
@@ -422,7 +435,7 @@ def main() -> int:
         "result": "failed",
     }
     try:
-        run(args.root, args.cached_assets, args.benchmark, report)
+        run(args.root, args.cached_assets, args.benchmark, report, args.expected_hosted_architecture)
     except AcceptanceFailure as exc:
         report["failure"] = str(exc)
     except Exception as exc:

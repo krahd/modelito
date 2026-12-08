@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 05:13
+Last updated: 2026-12-08 09:46
 
 ## Project purpose
 
@@ -34,13 +34,23 @@ and preserved digest. User-interactive installation remains open. An
 inherited-descriptor mount experiment with a synthetic image failed with `Bad file descriptor` on
 macOS. Production macOS automatic handoff still fails closed.
 
+**Native Intel macOS install/upgrade candidate:** the existing #89 native
+private-prefix harness now selects `macos-15-intel` explicitly for this
+branch. Hosted architecture/repository/temp-root checks apply to macOS as
+well as Linux and Windows. Both new transfers use the installed wheel's
+public consent-bound distribution acquisition, pinned size/digest, complete
+monotonic progress, clean staging and separate public revalidation before
+install/upgrade. The existing three-platform results remain scoped to the
+preceding harness. Exact-head native Intel and ordinary CI are pending;
+interactive installation and automatic macOS handoff remain unverified.
+
 **Live OpenAI Responses:** one separately approved request to
 `gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
 OpenAI transport returned `ModelitoProviderError`. The content-free report
 does not distinguish HTTP status. Live acceptance remains open and the
 request was not retried. A focused source candidate now records only an
 observed numeric HTTP status in the content-free failure report, with offline
-transport/runner regressions; exact-head CI remains pending. No status is
+transport/runner regressions; #91 merged at `e5c1610f7d6055c8fae7299a05ae2d89a4ffa94d` and all eight post-merge checks passed. No status is
 inferred for the earlier attempt, and no additional paid call is authorised.
 
 **Additional provider and recording capabilities:** explicit Anthropic Messages and Gemini
@@ -813,4 +823,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 05:13
+Last updated: 2026-12-08 09:46

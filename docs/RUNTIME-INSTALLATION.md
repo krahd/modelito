@@ -241,6 +241,18 @@ The [hosted matrix](https://github.com/krahd/modelito/actions/runs/47975818355)
 passed on Linux x86_64, macOS arm64 and Windows x64. Interactive installation
 and clean-machine GUI onboarding still require separate acceptance.
 
+The Intel macOS follow-up selects a standard disposable `macos-15-intel`
+runner and requires the shell and installed Python architecture to match the
+explicit selection. The revised harness uses the installed wheel's public
+consent-bound distribution downloader and a separate public revalidation of
+both exact release assets before mounting or executing either. It compares
+pinned SHA-256 and byte counts, requires complete monotonic transfer progress
+and checks that no partial staging files remain. No alternate download source
+or retry is used. The previously accepted three-platform install/upgrade
+results refer to the preceding harness; this follow-up requires its own
+native Intel result and ordinary CI. No automatic macOS handoff, GUI,
+physical hardware or installed-client update is inferred.
+
 On an Apple M1 Max, both private app installs passed signature, Gatekeeper,
 exact CLI/server version and typed inference checks. The pre-existing
 application and model store were outside the test directory. The macOS
