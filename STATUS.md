@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 00:13
+Last updated: 2026-12-08 00:15
 
 ## Project purpose
 
@@ -20,8 +20,8 @@ present after the upgrade. The native Linux x86_64 private-prefix job passed.
 The [hosted native matrix](https://github.com/krahd/modelito/actions/runs/47975818355)
 passed on macOS arm64, Linux x86_64 and Windows x64. Windows ran the signed
 unattended installer for both releases and observed the exact installed CLI
-and preserved digest. User-interactive installation remains open. An inherited-descriptor mount
-experiment with a synthetic image failed with `Bad file descriptor` on
+and preserved digest. User-interactive installation remains open. An
+inherited-descriptor mount experiment with a synthetic image failed with `Bad file descriptor` on
 macOS. Production macOS automatic handoff still fails closed.
 
 **Live OpenAI Responses:** one separately approved request to
@@ -34,9 +34,11 @@ request was not retried.
 GenerateContent typed text routes and opt-in SQLite recording/replay for
 typed responses and completed event streams. Hosted routes have offline
 contract coverage. The Apple M1 Max Ollama benchmark observed median
-same-prefix answer TTFT of 20.3 ms on 0.40.18 and 11.9 ms on 0.40.19 for
-the same model and benchmark settings. Cross-runtime comparisons remain
-open. Details and scope are in [local runtimes](docs/LOCAL-RUNTIMES.md).
+same-prefix answer TTFT of 20.3 ms on 0.40.18 and 11.9 ms on 0.40.19.
+oMLX 0.8.4 and MLX-LM 0.32.2 measured 84.8 ms and 30.5 ms respectively
+with an identical MLX conversion of the same model family. BaseRT and
+vllm-mlx were unavailable on the test machine. Details and scope are in
+[local runtimes](docs/LOCAL-RUNTIMES.md).
 The maintainer approved publishing 1.5.0 with outstanding acceptance limits
 documented.
 
@@ -757,8 +759,8 @@ Priority: complete the remaining native installation and hosted-provider accepta
 3. Monitor reports from consumers upgrading from releases before 1.4.6, particularly applications
    that relied on silent Ollama fallbacks; document explicit `strict=False`
    only for intentional legacy/offline use.
-4. Compare available Apple Silicon runtimes with equivalent models and
-   configurations, using the recorded native Ollama benchmark as one baseline.
+4. Extend the Apple Silicon benchmark to BaseRT and vllm-mlx when equivalent
+   local models and server configurations are available.
 5. Keep reviewing provider additions against the portable-common-surface rule.
 6. Continue monitoring Ollama raw passthrough behaviour and keep docs/tests
    aligned with OpenAI-compatible payload expectations.
@@ -805,4 +807,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 00:13
+Last updated: 2026-12-08 00:15
