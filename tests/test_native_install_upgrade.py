@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from modelito.runtime import RuntimeOperationError
+from modelito.runtime import RuntimeCancelledError, RuntimeOperationError
 
 spec = importlib.util.spec_from_file_location(
     "native_install_upgrade",
@@ -142,3 +142,64 @@ def test_cached_asset_revalidated_without_download(monkeypatch, tmp_path):
     runtime.download_installation_distribution.assert_not_called()
     runtime.validate_installation_distribution.assert_called_once_with(
         plan, artifact=asset, release_version="0.40.18", timeout=180)
+
+
+@pytest.mark.parametrize("case", ["valid", "consent", "ceiling", "cancelled_published",
+                                  "cancelled_leftover", "cancelled_no_bytes", "overwrite"])
+def test_explicit_acquisition_refusal_probes(tmp_path, case):
+    target = tmp_path / "stage" / "OllamaSetup.exe"
+    content = b"synthetic distribution"
+    digest = hashlib.sha256(content).hexdigest()
+    size = len(content)
+    runtime, plan, phase = Mock(), object(), {}
+
+    def download(selected, **kwargs):
+        assert selected is plan
+        assert kwargs["destination"] == target
+        assert kwargs["release_version"] == "0.40.18"
+        if not kwargs["confirmed"]:
+            if case != "consent":
+                raise ValueError("consent required")
+            return digest
+        if kwargs["max_bytes"] == 1:
+            if case != "ceiling":
+                raise RuntimeOperationError("ceiling", code="distribution_exceeds_consent")
+            return digest
+        token = kwargs.get("cancellation")
+        if token is not None:
+            progress = kwargs["on_progress"]
+            progress(0, size)
+            if case != "cancelled_no_bytes":
+                progress(1, size)
+                assert token.cancelled
+            if case == "cancelled_published":
+                target.write_bytes(content)
+                return digest
+            if case == "cancelled_leftover":
+                target.with_suffix(".partial").write_bytes(b"partial")
+            raise RuntimeCancelledError()
+        if target.exists():
+            if case != "overwrite":
+                raise RuntimeOperationError("exists", code="distribution_exists")
+            return digest
+        progress = kwargs["on_progress"]
+        progress(0, size)
+        progress(size, size)
+        target.write_bytes(content)
+        return digest
+
+    runtime.download_installation_distribution.side_effect = download
+    runtime.validate_installation_distribution.return_value = digest
+    if case == "valid":
+        assert native.acquire_fresh(runtime, plan, target, "0.40.18", size,
+                                    digest, phase, exercise_refusals=True) == target
+        assert runtime.download_installation_distribution.call_count == 5
+        assert phase["cancelled_after_bytes"] == 1
+        assert phase["partial_cleanup"] and phase["overwrite_refused"]
+        assert target.read_bytes() == content
+        runtime.validate_installation_distribution.assert_called_once()
+    else:
+        with pytest.raises(native.AcceptanceFailure):
+            native.acquire_fresh(runtime, plan, target, "0.40.18", size,
+                                 digest, phase, exercise_refusals=True)
+        runtime.validate_installation_distribution.assert_not_called()

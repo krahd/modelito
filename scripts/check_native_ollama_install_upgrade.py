@@ -20,7 +20,9 @@ from modelito._runtime_installation import (
     _verify_windows_installer_signature,
 )
 from modelito._windows_private_state import guard_windows_distribution
-from modelito.runtime import CancellationToken, RuntimeManager
+from modelito.runtime import (
+    CancellationToken, RuntimeCancelledError, RuntimeManager, RuntimeOperationError,
+)
 
 # Under python -I the checkout scripts directory is deliberately absent.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -95,54 +97,110 @@ def verify_host(root: Path, expected_hosted_arch: str | None) -> None:
     )
 
 
+def acquire_fresh(runtime, plan, asset, release, size, digest, phase, *, exercise_refusals=False):
+    """Single completed public acquisition, with optional explicit refusal probes."""
+    destination = asset.parent
+    destination.mkdir(mode=0o700)
+
+    def fetch(**overrides):
+        options = dict(destination=asset, release_version=release,
+                       max_bytes=size, confirmed=True, timeout=900)
+        options.update(overrides)
+        return runtime.download_installation_distribution(plan, **options)
+
+    def require_empty():
+        require(not list(destination.iterdir()), "distribution_staging_not_empty")
+
+    if exercise_refusals:
+        try:
+            fetch(confirmed=False)
+        except ValueError:
+            require_empty()
+        else:
+            raise AcceptanceFailure("distribution_consent_not_required")
+        try:
+            fetch(max_bytes=1)
+        except RuntimeOperationError as exc:
+            require(exc.code == "distribution_exceeds_consent", "distribution_ceiling_wrong_failure")
+            require_empty()
+        else:
+            raise AcceptanceFailure("distribution_ceiling_not_enforced")
+
+        token = CancellationToken()
+        cancelled = []
+
+        def cancel_after_bytes(received, total):
+            require(total == size and 0 <= received <= total, "distribution_progress_invalid")
+            cancelled.append(received)
+            if received:
+                token.cancel()
+
+        try:
+            fetch(cancellation=token, on_progress=cancel_after_bytes)
+        except RuntimeCancelledError:
+            require(len(cancelled) >= 2 and cancelled[0] == 0
+                    and 0 < cancelled[-1] < size and token.cancelled,
+                    "distribution_cancellation_not_observed")
+            require_empty()
+        else:
+            raise AcceptanceFailure("distribution_cancellation_published")
+        phase["consent_refused"] = True
+        phase["size_ceiling_refused"] = True
+        phase["cancelled_after_bytes"] = cancelled[-1]
+        phase["partial_cleanup"] = True
+
+    last, events = -1, 0
+
+    def progress(received, total):
+        nonlocal last, events
+        require(
+            type(received) is int and type(total) is int
+            and total == size and 0 <= received <= size
+            and (received == 0 if events == 0 else received > last),
+            "distribution_progress_invalid",
+        )
+        last = received
+        events += 1
+
+    observed = fetch(on_progress=progress)
+    require(observed == digest, "pinned_asset_digest_changed")
+    require(last == size and events >= 2, "distribution_progress_incomplete")
+    require(list(destination.iterdir()) == [asset], "distribution_staging_not_clean")
+    if exercise_refusals:
+        try:
+            fetch()
+        except RuntimeOperationError as exc:
+            require(exc.code == "distribution_exists", "distribution_overwrite_wrong_failure")
+        else:
+            raise AcceptanceFailure("distribution_overwrite_not_refused")
+        phase["overwrite_refused"] = True
+    verified = runtime.validate_installation_distribution(
+        plan, artifact=asset, release_version=release, timeout=300,
+    )
+    require(verified == digest, "distribution_revalidation_mismatch")
+    require(asset.stat().st_size == size, "pinned_asset_size_changed")
+    require(list(destination.iterdir()) == [asset], "distribution_staging_not_clean")
+    phase["acquisition"] = "public_download_and_revalidation"
+    phase["distribution_progress_events"] = events
+    phase["distribution_bytes"] = last
+    return asset
+
+
 def acquire(runtime, plan, root, release, cached_assets, size, digest, phase):
     asset_name = ASSETS[sys.platform][0]
     if cached_assets is not None:
         asset = cached_assets / release / asset_name
         observed = runtime.validate_installation_distribution(
-            plan,
-            artifact=asset,
-            release_version=release,
-            timeout=180,
+            plan, artifact=asset, release_version=release, timeout=180,
         )
         require(observed == digest, "pinned_asset_digest_changed")
+        require(asset.stat().st_size == size, "pinned_asset_size_changed")
         phase["acquisition"] = "explicit_cached_asset"
-    else:
-        destination = root / ("official-" + release)
-        destination.mkdir(mode=0o700)
-        asset = destination / asset_name
-        last, events = -1, 0
-
-        def progress(received, total):
-            nonlocal last, events
-            require(
-                type(received) is int and type(total) is int
-                and total == size and 0 <= received <= size
-                and (received == 0 if events == 0 else received > last),
-                "distribution_progress_invalid",
-            )
-            last = received
-            events += 1
-
-        # The actual public installed-wheel acquisition is the path used by
-        # consumer setup. No external downloader, retry or alternate source.
-        observed = runtime.download_installation_distribution(
-            plan, destination=asset, release_version=release,
-            max_bytes=size, confirmed=True, timeout=900,
-            on_progress=progress,
-        )
-        require(observed == digest, "pinned_asset_digest_changed")
-        require(last == size and events >= 2, "distribution_progress_incomplete")
-        require(list(destination.iterdir()) == [asset], "distribution_staging_not_clean")
-        verified = runtime.validate_installation_distribution(
-            plan, artifact=asset, release_version=release, timeout=300,
-        )
-        require(verified == digest, "distribution_revalidation_mismatch")
-        phase["acquisition"] = "public_download_and_revalidation"
-        phase["distribution_progress_events"] = events
-        phase["distribution_bytes"] = last
-    require(asset.stat().st_size == size, "pinned_asset_size_changed")
-    return asset
+        return asset
+    return acquire_fresh(
+        runtime, plan, root / ("official-" + release) / asset_name,
+        release, size, digest, phase,
+    )
 
 
 def apply_release(asset, install, stage, digest, env, report):

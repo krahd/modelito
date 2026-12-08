@@ -181,3 +181,34 @@ def test_probe_only_preserves_phase_and_never_verifies_installer(monkeypatch, tm
     assert report["result"] == "passed"
     assert report["native_probe_phase"] == "complete"
     verify.assert_not_called()
+
+
+def test_acquire_mode_uses_fixed_stage_and_never_executes_installer(monkeypatch, tmp_path):
+    from argparse import Namespace
+
+    monkeypatch.setattr(hosted, "check_scope", lambda *args: None)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    manager = Mock()
+    manager.plan_installation.return_value.status = "awaiting_user"
+    monkeypatch.setattr(hosted, "RuntimeManager", lambda **kwargs: manager)
+    asset = tmp_path.resolve() / "modelito-native-release" / hosted.ASSET
+
+    def acquire(runtime, plan, target, release, size, digest, report, **kwargs):
+        assert runtime is manager and plan is manager.plan_installation.return_value
+        assert target == asset and release == hosted.RELEASE
+        assert size == hosted.SIZE and digest == hosted.SHA256
+        assert kwargs == {"exercise_refusals": True}
+        target.parent.mkdir()
+        target.write_bytes(b"fixture")
+        report["acquisition"] = "public_download_and_revalidation"
+
+    monkeypatch.setattr(hosted, "acquire_fresh", acquire)
+    verify = Mock()
+    monkeypatch.setattr(hosted, "verify_staged", verify)
+    report = {}
+    hosted.run(Namespace(allow_native=True, probe_only=False, acquire=True, artifact=None), report)
+    verify.assert_called_once_with(asset, manager, report)
+    assert report["result"] == "passed"
+    manager.handoff_installation_distribution.assert_not_called()
+    manager.resume_installation.assert_not_called()
+    manager.start.assert_not_called()

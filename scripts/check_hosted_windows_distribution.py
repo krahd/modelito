@@ -23,18 +23,15 @@ from modelito._windows_private_state import (
 from dataclasses import replace
 from modelito.runtime import CancellationToken, RuntimeManager, RuntimeOperationError
 
+# python -I intentionally excludes the checkout scripts directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_native_ollama_install_upgrade import acquire_fresh  # noqa: E402
+from check_hosted_native_ollama import AcceptanceFailure, require  # noqa: E402
+
 RELEASE = "0.40.18"
 ASSET = "OllamaSetup.exe"
 SHA256 = "ad2bb47aa969b21cf8dd81b2d9f9a6d5030270ed242ef55087118c37c510acc2"
-
-
-class AcceptanceFailure(RuntimeError):
-    """Fixed content-free diagnostic."""
-
-
-def require(condition, code):
-    if not condition:
-        raise AcceptanceFailure(code)
+SIZE = 1953587080
 
 
 def check_scope(allowed, system, machine, env):
@@ -152,11 +149,23 @@ def run(args, report):
         stage.rmdir()
         report["result"] = "passed"
         return
-    check_path(args.artifact, Path(os.environ["RUNNER_TEMP"]))
-    report["scope"] = "hosted_windows_x64_official_installer_verification"
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     manager = RuntimeManager(endpoint="http://127.0.0.1:11434",
                              application_id="hosted-native-acceptance")
-    verify_staged(args.artifact, manager, report)
+    if args.acquire:
+        report["scope"] = "hosted_windows_x64_public_installer_acquisition"
+        asset = temp / "modelito-native-release" / ASSET
+        plan = manager.plan_installation()
+        require(plan.status == "awaiting_user", "unexpected_installation_plan")
+        acquire_fresh(manager, plan, asset, RELEASE, SIZE, SHA256, report,
+                      exercise_refusals=True)
+    else:
+        report["scope"] = "hosted_windows_x64_official_installer_verification"
+        asset = args.artifact
+    check_path(asset, temp)
+    # Native trust and revalidation remain independent of the transfer.
+    # This script never calls the installer handoff or execution operation.
+    verify_staged(asset, manager, report)
     report["result"] = "passed"
 
 
@@ -166,6 +175,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--artifact", type=Path)
     mode.add_argument("--probe-only", action="store_true")
+    mode.add_argument("--acquire", action="store_true")
     args = parser.parse_args()
     report = {
         "schema_version": 1, "scope": "unverified", "release": RELEASE,
