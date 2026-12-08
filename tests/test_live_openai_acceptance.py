@@ -170,6 +170,38 @@ def test_provider_exception_is_redacted(monkeypatch, tmp_path):
     assert json.loads(report_text)["failure_code"] == "operation_failed"
 
 
+@pytest.mark.parametrize("status,expected", [
+    (400, 400), (401, 401), (402, 402), (403, 403), (404, 404),
+    (429, 429), (500, 500), (None, None), (True, None), (99, None),
+    (600, None), ("private-credential", None),
+])
+def test_provider_failure_reports_only_observed_numeric_status(monkeypatch, tmp_path, status, expected):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-private-sentinel")
+    error = runner.ModelitoProviderError("private-error-body")
+    error.http_status = status
+    calls = fixture_client(monkeypatch, exception=error)
+    report_path = tmp_path / "report.json"
+    assert runner.main(args(report_path)) == 1
+    report_text = report_path.read_text()
+    report = json.loads(report_text)
+    assert report["result"] == "failed" and report["failure_code"] == "operation_failed"
+    assert report.get("http_status") == expected
+    assert ("http_status" in report) is (expected is not None)
+    assert "private-" not in report_text
+    assert len(calls) == 2
+
+
+def test_unrelated_exception_status_is_not_reported(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-private-sentinel")
+    error = RuntimeError("private-error-body")
+    error.http_status = 401
+    calls = fixture_client(monkeypatch, exception=error)
+    report_path = tmp_path / "report.json"
+    assert runner.main(args(report_path)) == 1
+    assert "http_status" not in json.loads(report_path.read_text())
+    assert len(calls) == 2
+
+
 def test_existing_report_is_not_overwritten_or_retried(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-private-sentinel")
     calls = fixture_client(monkeypatch)

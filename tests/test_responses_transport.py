@@ -161,11 +161,12 @@ def test_one_native_request_and_same_response_parser(monkeypatch):
         assert requests == [("/v1/responses", "Bearer " + KEY, build())]
 
 
-@pytest.mark.parametrize("status", [301, 302, 307, 308, 400, 401, 403, 404, 429, 500])
+@pytest.mark.parametrize("status", [301, 302, 307, 308, 400, 401, 402, 403, 404, 429, 500])
 def test_error_never_retries_redirects_or_leaks_body(monkeypatch, status):
     with wire(monkeypatch, status=status, body=b'{"error":"private-body"}') as (requests, _):
         with pytest.raises(ModelitoProviderError) as error:
             request()
+        assert error.value.http_status == status
         assert str(status) in str(error.value)
         assert KEY not in str(error.value) and "private-body" not in str(error.value)
         assert len(requests) == 1
@@ -331,8 +332,9 @@ def test_hosted_error_is_not_retried_by_client(monkeypatch):
 
     with wire(monkeypatch, status=429) as (requests, _):
         client = Client("openai-responses", model=MODEL, api_key=KEY, timeout=2)
-        with pytest.raises(ModelitoProviderError, match="429"):
+        with pytest.raises(ModelitoProviderError, match="429") as error:
             client.chat(MESSAGES, SETTINGS, options=ChatOptions())
+        assert error.value.http_status == 429
         assert len(requests) == 1
 
 
