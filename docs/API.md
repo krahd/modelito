@@ -512,3 +512,16 @@ Performance & Caching:
 - Batching utilities for embeddings and batchable operations: `batch_iterable`.
 
 See the `tests/` directory for usage examples and coverage for all features.
+
+### OpenAI Responses failure diagnostics
+
+For HTTP failures and terminal Responses errors, catch `ModelitoProviderError`.
+Its `http_status` contains the observed HTTP status and `provider_code` can
+contain a recognised category such as `rate_limit_exceeded`,
+`insufficient_quota` or `project_spend_limit_exceeded`. Unknown categories,
+malformed bodies and oversized HTTP diagnostics leave the code unset.
+Provider messages, account identifiers and request contents are excluded.
+`modelito.openai_responses.responses_http_error_code(data)` applies the same
+allowlist to a complete JSON error body of at most 8 KiB. The strict adapter raises
+`ModelitoModelMismatchError` when the returned model ID differs from the
+requested ID. Use a dated model ID when the provider resolves an alias.

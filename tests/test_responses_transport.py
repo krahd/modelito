@@ -371,3 +371,37 @@ def test_auto_cannot_select_hosted_candidate_from_other_sources(monkeypatch, sou
         monkeypatch.setenv("MODELITO_REMOTE_PROVIDER", "openai-responses")
     with pytest.raises(ModelitoConfigurationError, match="explicit provider selection"):
         Client("auto", model=MODEL, api_key=KEY, timeout=2, **kwargs)
+
+
+@pytest.mark.parametrize(("fields", "expected"), [
+    ({"code": "rate_limit_exceeded"}, "rate_limit_exceeded"),
+    ({"type": "insufficient_quota", "code": None}, "insufficient_quota"),
+    ({"type": "insufficient_quota", "code": "project_spend_limit_exceeded"}, "project_spend_limit_exceeded"),
+    ({"code": "credit_balance_exhausted"}, "credit_balance_exhausted"),
+    ({"code": KEY, "type": "rate_limit_exceeded"}, None),
+    ({"code": ["rate_limit_exceeded"]}, None),
+])
+@pytest.mark.parametrize("status", [429, 200])
+def test_safe_provider_code_in_http_and_terminal_failure(monkeypatch, fields, expected, status):
+    body = dict(response_body(), status="failed", error=dict(fields, message=KEY, param=KEY))
+    with wire(monkeypatch, status=status, body=json.dumps(body).encode()) as (requests, _):
+        with pytest.raises(ModelitoProviderError) as error:
+            request()
+        assert error.value.http_status == status
+        assert error.value.provider_code == expected
+        assert KEY not in str(error.value)
+        assert len(requests) == 1
+
+
+@pytest.mark.parametrize(("mode", "body"), [
+    (None, b'{"error":{"code":"slow_down","code":"insufficient_quota"}}'),
+    (None, b'{"error":{"code":"rate_limit_exceeded"}}' + b' ' * 8192),
+    ("short", b'{"error":{"code":"rate_limit_exceeded"}}'),
+    ("stall", b'{"error":{"code":"rate_limit_exceeded"}}'),
+])
+def test_unusable_error_body_retains_only_http_status(monkeypatch, mode, body):
+    with wire(monkeypatch, status=429, body=body, mode=mode) as (requests, _):
+        with pytest.raises(ModelitoProviderError) as error:
+            request(timeout=0.3)
+        assert (error.value.http_status, error.value.provider_code) == (429, None)
+        assert len(requests) == 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from ._responses_errors import responses_http_error_code as responses_http_error_code
 from ._responses_transport import request_responses
 from .exceptions import ModelitoConfigurationError, ModelitoUnsupportedCapabilityError
 from .messages import ChatOptions, Response

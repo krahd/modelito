@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ._responses_errors import responses_error_code, responses_failure
 from .exceptions import (
     ModelitoBadResponseError,
-    ModelitoProviderError,
+    ModelitoModelMismatchError,
     ModelitoUnsupportedCapabilityError,
 )
 from .messages import (
@@ -72,12 +73,12 @@ def parse_responses_output(
     _text(body.get("id"), nonempty=True)
     native_status = _text(body.get("status"), nonempty=True)
     if native_status == "failed" or body.get("error") is not None:
-        raise ModelitoProviderError("Responses API reported a failure")
+        raise responses_failure("Responses API reported a failure", responses_error_code(body.get("error")), 200)
     if native_status not in {"completed", "incomplete", "cancelled"}:
         raise _bad()
     model = _text(body.get("model"), nonempty=True)
     if model != requested_model:
-        raise _bad()
+        raise ModelitoModelMismatchError("Responses API returned a different model ID")
     output = [_object(item) for item in _array(body.get("output"))]
     messages = [item for item in output if item.get("type") == "message"]
     unphased = [item for item in messages if item.get("phase") is None]

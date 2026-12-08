@@ -7,12 +7,12 @@ utilities used by downstream projects.
 try:
     from importlib.metadata import PackageNotFoundError, version
 except Exception:
-    __version__ = "1.5.1"
+    __version__ = "1.5.2"
 else:
     try:
         __version__ = version("modelito")
     except PackageNotFoundError:
-        __version__ = "1.5.1"
+        __version__ = "1.5.2"
 
 from .basert import BaseRTProvider
 from .claude import ClaudeProvider
@@ -25,6 +25,7 @@ from .embeddings import Embedder, StubEmbeddingProvider, embed_texts
 from .exceptions import (
     LLMProviderError,
     ModelitoBadResponseError,
+    ModelitoModelMismatchError,
     ModelitoConfigurationError,
     ModelitoConnectionError,
     ModelitoModelNotFoundError,
@@ -218,6 +219,7 @@ __all__ = [
     "ModelitoConnectionError",
     "ModelitoTimeoutError",
     "ModelitoBadResponseError",
+    "ModelitoModelMismatchError",
     "ModelitoConfigurationError",
     "ModelitoUnsupportedCapabilityError",
     "ModelitoProviderError",

@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.5.2 - 2026-12-08
+
+- Expose recognised OpenAI Responses error codes and observed HTTP status without returning provider messages. Surface exact model identity mismatches as a distinct typed error.
+
 ## 1.5.1 - 2026-12-08
 
 - Ship the timeout catalogue in the source distribution and wheel. Verify that installed catalogue bytes match the release source.
