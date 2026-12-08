@@ -99,9 +99,7 @@ def _is_useful_phrase(text: str) -> bool:
     return len(stripped) >= 24 and " " in stripped
 
 
-def _discover_model(
-    base_url: str, api_key: Optional[str], timeout: float
-) -> str:
+def _discover_model(base_url: str, api_key: Optional[str], timeout: float) -> str:
     request = Request(
         f"{base_url.rstrip('/')}/models",
         headers=_headers(api_key),
@@ -126,6 +124,7 @@ def _stream_chat(
     timeout: float,
     max_tokens: int,
     stop_after_first: bool = False,
+    reasoning_effort: Optional[str] = None,
 ) -> StreamMetrics:
     payload = {
         "model": model,
@@ -134,6 +133,8 @@ def _stream_chat(
         "max_tokens": int(max_tokens),
         "temperature": 0,
     }
+    if reasoning_effort is not None:
+        payload["reasoning_effort"] = reasoning_effort
     request = Request(
         f"{base_url.rstrip('/')}/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -185,9 +186,7 @@ def _stream_chat(
     end = time.perf_counter()
     output = "".join(parts)
     token_count = count_tokens(output) if output else 0
-    ttft_ms = (
-        (first_token_at - start) * 1000.0 if first_token_at is not None else None
-    )
+    ttft_ms = (first_token_at - start) * 1000.0 if first_token_at is not None else None
     useful_ms = (
         (first_useful_at - start) * 1000.0 if first_useful_at is not None else None
     )
@@ -215,9 +214,7 @@ def _summarise_samples(samples: Sequence[StreamMetrics]) -> Dict[str, Any]:
     return {
         "samples": [asdict(sample) for sample in samples],
         "median_ttft_ms": _median(sample.ttft_ms for sample in samples),
-        "median_first_useful_ms": _median(
-            sample.first_useful_ms for sample in samples
-        ),
+        "median_first_useful_ms": _median(sample.first_useful_ms for sample in samples),
         "median_estimated_decode_tokens_per_s": _median(
             sample.estimated_decode_tokens_per_s for sample in samples
         ),
@@ -313,6 +310,7 @@ def run_benchmark(
     repetitions: int,
     context_turns: Sequence[int],
     pid: Optional[int],
+    reasoning_effort: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run the conversational benchmark against one already-running server."""
 
@@ -324,6 +322,7 @@ def run_benchmark(
             model,
             _conversation(1),
             api_key=api_key,
+            reasoning_effort=reasoning_effort,
             timeout=timeout,
             max_tokens=max_tokens,
         )
@@ -334,6 +333,7 @@ def run_benchmark(
             model,
             warm_messages,
             api_key=api_key,
+            reasoning_effort=reasoning_effort,
             timeout=timeout,
             max_tokens=max_tokens,
         )
@@ -343,6 +343,7 @@ def run_benchmark(
                 model,
                 warm_messages,
                 api_key=api_key,
+                reasoning_effort=reasoning_effort,
                 timeout=timeout,
                 max_tokens=max_tokens,
             )
@@ -357,6 +358,7 @@ def run_benchmark(
                     model,
                     _conversation(turns),
                     api_key=api_key,
+                    reasoning_effort=reasoning_effort,
                     timeout=timeout,
                     max_tokens=max_tokens,
                 )
@@ -377,6 +379,7 @@ def run_benchmark(
                 }
             ],
             api_key=api_key,
+            reasoning_effort=reasoning_effort,
             timeout=timeout,
             max_tokens=max(256, max_tokens),
             stop_after_first=True,
@@ -386,6 +389,7 @@ def run_benchmark(
             model,
             [{"role": "user", "content": "Reply with the single word ready."}],
             api_key=api_key,
+            reasoning_effort=reasoning_effort,
             timeout=timeout,
             max_tokens=min(max_tokens, 32),
         )
@@ -399,6 +403,7 @@ def run_benchmark(
         "base_url": base_url,
         "model": model,
         "repetitions": repetitions,
+        "requested_reasoning_effort": reasoning_effort,
         "first_request": asdict(first_request),
         "warm_prefix": {
             "baseline": asdict(warm_baseline),
@@ -468,8 +473,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--base-url", default=None, help="Override API base URL")
-    parser.add_argument("--model", default=None, help="Model ID; auto-detect if omitted")
+    parser.add_argument(
+        "--model", default=None, help="Model ID; auto-detect if omitted"
+    )
     parser.add_argument("--api-key", default=None, help="Optional bearer token")
+    parser.add_argument(
+        "--reasoning-effort",
+        help="Send this explicit OpenAI-compatible reasoning_effort request field",
+    )
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--max-tokens", type=int, default=96)
     parser.add_argument("--repetitions", type=int, default=3)
@@ -497,17 +508,16 @@ def _print_summary(result: Dict[str, Any]) -> None:
     print(f"provider: {result['provider']}")
     print(f"model: {result['model']}")
     print(f"first request TTFT: {_format_number(first['ttft_ms'])} ms")
-    print(
-        "warm-prefix median TTFT: "
-        f"{_format_number(warm['median_ttft_ms'])} ms"
-    )
+    print("warm-prefix median TTFT: " f"{_format_number(warm['median_ttft_ms'])} ms")
     print(
         "warm-prefix median estimated decode: "
         f"{_format_number(warm['median_estimated_decode_tokens_per_s'])} tok/s"
     )
     peak = result.get("peak_process_rss_mb")
     print(f"peak sampled process RSS: {_format_number(peak)} MB")
-    print("See JSON output for context-scaling, first-useful, and cancellation metrics.")
+    print(
+        "See JSON output for context-scaling, first-useful, and cancellation metrics."
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -516,9 +526,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     provider = _normalise_provider(args.provider)
     if provider not in _SUPPORTED_PROVIDERS:
-        parser.error(
-            "--provider must be one of: " + ", ".join(_SUPPORTED_PROVIDERS)
-        )
+        parser.error("--provider must be one of: " + ", ".join(_SUPPORTED_PROVIDERS))
     if args.repetitions < 1:
         parser.error("--repetitions must be at least 1")
     if args.max_tokens < 2:
@@ -544,6 +552,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         repetitions=args.repetitions,
         context_turns=context_turns,
         pid=args.pid,
+        reasoning_effort=args.reasoning_effort,
     )
     rendered = json.dumps(result, indent=2, sort_keys=True)
     if args.output:

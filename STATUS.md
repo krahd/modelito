@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 21:35
+Last updated: 2026-12-07 23:58
 
 ## Project purpose
 
@@ -12,10 +12,14 @@ test fallbacks.
 
 ## Current state
 
-**Official metadata framing candidate:** require strict complete HTTP framing
-and identity encoding for official release metadata before accepting its digest
-and size. Nine real loopback cases cover valid and malformed framing; full
-exact-head CI is pending. No new network acquisition or installer execution.
+**Native install and upgrade acceptance:** the two-release runner now exercises
+Ollama 0.40.18 and 0.40.19 from pinned official distributions and verifies
+the exact installed CLI and a single model's digest and inference before and
+after upgrade. The Windows branch runs the signed unattended installer only
+on a disposable hosted runner. The macOS and Linux branches use private native
+installation directories. Native results are pending. The ordinary main CI run
+for the [official metadata framing repair](https://github.com/krahd/modelito/actions/runs/47964833334)
+passed after PR #88 merged.
 
 **Staging integrity (#87, merged):** the explicit official distribution download
 re-reads its flushed staging file through the held descriptor under the same
@@ -780,4 +784,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 21:35
+Last updated: 2026-12-07 23:58
