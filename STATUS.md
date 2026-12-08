@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 09:46
+Last updated: 2026-12-08 09:54
 
 ## Project purpose
 
@@ -34,15 +34,25 @@ and preserved digest. User-interactive installation remains open. An
 inherited-descriptor mount experiment with a synthetic image failed with `Bad file descriptor` on
 macOS. Production macOS automatic handoff still fails closed.
 
-**Native Intel macOS install/upgrade candidate:** the existing #89 native
-private-prefix harness now selects `macos-15-intel` explicitly for this
-branch. Hosted architecture/repository/temp-root checks apply to macOS as
-well as Linux and Windows. Both new transfers use the installed wheel's
-public consent-bound distribution acquisition, pinned size/digest, complete
-monotonic progress, clean staging and separate public revalidation before
-install/upgrade. The existing three-platform results remain scoped to the
-preceding harness. Exact-head native Intel and ordinary CI are pending;
-interactive installation and automatic macOS handoff remain unverified.
+**Native Intel macOS install/upgrade (#92, merged):** the exact hosted Intel
+job [147468494079](https://github.com/krahd/modelito/actions/runs/48063820232/job/147468494079)
+passed public acquisition and independent revalidation of both official
+DMGs (232,758,599 and 233,223,838 bytes; 223 and 224 progress events),
+app/CLI signatures, enabled affirmative Gatekeeper, exact CLI/server versions
+0.40.18 and 0.40.19, typed inference and unchanged full qwen3:0.6b digest.
+All eight applicable PR checks passed. Canonical merge
+`e095dc923459ce245f18e2ff6767c56e84df9640` has the exact tested tree.
+Post-merge CI remains to verify. The earlier three-platform upgrade evidence
+uses the preceding acquisition harness; interactive installation and automatic
+macOS handoff remain unverified.
+
+**Windows public acquisition candidate:** reuses the same public acquisition
+harness with explicit consent/ceiling refusal, real partial-transfer cancellation
+and cleanup, full monotonic progress, exact pinned official 0.40.18 installer
+digest/size, no-overwrite and independent revalidation. The existing native
+guarded Authenticode and benign process-identity probes remain; no installer
+execution is authorised by this candidate. Exact-head native and ordinary
+CI are required.
 
 **Live OpenAI Responses:** one separately approved request to
 `gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
@@ -823,4 +833,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 09:46
+Last updated: 2026-12-08 09:54

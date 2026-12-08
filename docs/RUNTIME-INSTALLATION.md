@@ -249,8 +249,10 @@ both exact release assets before mounting or executing either. It compares
 pinned SHA-256 and byte counts, requires complete monotonic transfer progress
 and checks that no partial staging files remain. No alternate download source
 or retry is used. The previously accepted three-platform install/upgrade
-results refer to the preceding harness; this follow-up requires its own
-native Intel result and ordinary CI. No automatic macOS handoff, GUI,
+results refer to the preceding harness. [Native Intel job 147468494079](https://github.com/krahd/modelito/actions/runs/48063820232/job/147468494079)
+passed both public acquisitions, native signatures, Gatekeeper, exact CLI/server
+versions, typed inference and identical model digest across upgrade. All eight
+applicable PR checks passed, and #92 merged at the identical tested tree. No automatic macOS handoff, GUI,
 physical hardware or installed-client update is inferred.
 
 On an Apple M1 Max, both private app installs passed signature, Gatekeeper,
@@ -258,3 +260,12 @@ exact CLI/server version and typed inference checks. The pre-existing
 application and model store were outside the test directory. The macOS
 handoff remains manual. A local test of `hdiutil attach` against an inherited
 descriptor for a synthetic disk image failed with `Bad file descriptor`.
+
+The Windows public-acquisition follow-up reuses this same harness to exercise
+the actual installed wheel on a disposable public hosted x64 runner. It
+additionally requires consent and byte-ceiling refusal, actual cancellation
+after partial receipt with an empty staging directory, a separate explicit
+full transfer, overwrite refusal, and independent digest revalidation before
+the existing guarded Authenticode check. The benign process-identity probe
+remains separate. The official installer is never executed, and this does
+not establish an interactive Windows installation or update.
