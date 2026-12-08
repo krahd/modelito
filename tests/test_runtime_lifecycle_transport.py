@@ -140,14 +140,14 @@ def test_localhost_all_address_refusal_is_distinct_from_mixed_errors(synthetic, 
 def test_child_on_another_resolved_loopback_cannot_claim_the_protocol_response(synthetic, tmp_path, monkeypatch):
     with server() as peer:
         monkeypatch.setattr(transport.socket, "getaddrinfo", lambda host, port, *a: [
-            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))
-            for address in ("127.0.0.1", "127.0.0.2")
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0)),
         ])
         synthetic.bind(peer)
 
         def launched(child):
             child.net_connections = lambda **kw: [
-                SimpleNamespace(laddr=("127.0.0.2", peer.port), status="LISTEN")
+                SimpleNamespace(laddr=("::1", peer.port), status="LISTEN")
             ]
 
         synthetic.on_launch = launched
