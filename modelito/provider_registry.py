@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Type
 from .basert import BaseRTProvider
 from .claude import ClaudeProvider
 from .gemini import GeminiProvider
+from .hosted_chat import AnthropicMessagesProvider, GeminiGenerateContentProvider
 from .exceptions import ModelitoConfigurationError
 from .mock_provider import MockProvider
 from .ollama_strict import OllamaProvider
@@ -16,9 +17,14 @@ from .provider import EmbeddingProvider, SyncProvider
 from .vllm_mlx import VLLMMLXProvider
 
 
+EXPLICIT_HOSTED_PROVIDERS = frozenset({"openai-responses", "anthropic-messages", "gemini-generate-content"})
+
+
 PROVIDER_REGISTRY: Dict[str, Type] = {
     "openai": OpenAIProvider,
     "openai-responses": OpenAIResponsesProvider,
+    "anthropic-messages": AnthropicMessagesProvider,
+    "gemini-generate-content": GeminiGenerateContentProvider,
     "anthropic": ClaudeProvider,
     "claude": ClaudeProvider,
     "google": GeminiProvider,
@@ -33,7 +39,7 @@ PROVIDER_REGISTRY: Dict[str, Type] = {
 }
 
 EMBEDDER_REGISTRY: Dict[str, Type] = {
-    name: cls for name, cls in PROVIDER_REGISTRY.items() if name != "openai-responses"
+    name: cls for name, cls in PROVIDER_REGISTRY.items() if name not in EXPLICIT_HOSTED_PROVIDERS
 }
 
 

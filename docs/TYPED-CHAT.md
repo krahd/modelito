@@ -1,21 +1,15 @@
 # Strict typed inference: native chat, generate and event streams
 
-This page describes the **unreleased candidate** for units 1, 2a and 2b of the
-[consolidation plan](IMPLEMENTATION-PLAN-2026-12-03.md). The first supported
-adapter is native Ollama chat/generate, with synchronous and typed event
-streaming surfaces. The published `modelito==1.4.9`
-and ordinary BatLLM installation do not acquire this API from a documentation
-change. Candidate source still carries the existing package version; record
-the source revision as well as the installed version when testing it.
+Modelito provides strict typed native Ollama chat and generation, with
+synchronous and streamed responses. The
+[consolidation plan](IMPLEMENTATION-PLAN-2026-12-03.md) tracks the work.
+The [compatibility inventory](audits/INFERENCE-COMPATIBILITY-2026-12-04.md)
+identifies existing consumers and validation boundaries.
 
-Legacy calls remain available. The separate
-[Responses Client candidate](RESPONSES-CLIENT-CANDIDATE.md) provides explicitly
-selected, non-streaming hosted typed chat as `openai-responses`. The existing
-`openai` Chat Completions adapter, other hosted adapters and typed
-recording/replay do not advertise typed support. Hosted live acceptance and
-public release activation remain pending. The
-[compatibility inventory](audits/INFERENCE-COMPATIBILITY-2026-12-04.md) identifies
-the consumers and validation boundaries.
+The explicit hosted routes provide synchronous typed chat. See the
+[OpenAI Responses contract](RESPONSES-CLIENT-CANDIDATE.md) and the
+Anthropic Messages and Gemini GenerateContent contracts below. Legacy
+provider calls remain available.
 
 ## Selecting the contract
 
@@ -68,8 +62,8 @@ actual boolean and defaults to `False`:
 | `capture_continuation` | Request an explicitly supported opaque continuation workflow. The initial Ollama adapter rejects this before inference. |
 
 Capture, native generation controls, application display, and persistence are
-independent decisions. Modelito does not write captured responses to disk or
-append reasoning to conversation history.
+independent decisions. Ordinary Client calls keep captured responses in memory.
+A caller can explicitly wrap a Client to record typed test fixtures.
 
 ## Request fidelity
 
@@ -128,9 +122,8 @@ assert get_provider_capabilities("openai-responses") == frozenset({"typed_chat"}
 
 This is adapter capability inspection without provider construction or a
 generation request. It does not certify a particular model, server version,
-reasoning control, or exposed channel. The Responses candidate requires explicit
-provider selection, credentials, model, deadline and output-token budget; see
-its separate contract. Other registered providers do not advertise typed support.
+reasoning control or exposed channel. Hosted typed routes require explicit
+provider selection, credentials, model, deadline and output-token budget.
 
 Typed chat dispatch requires an explicitly declared `supports_typed_chat =
 True` marker and a callable adapter method. Event streaming uses its separate
@@ -395,3 +388,61 @@ Protocol references checked for this implementation on 4 December 2026:
 [chat](https://docs.ollama.com/api/chat), and
 [generate](https://docs.ollama.com/api/generate). These describe the native
 framing/fields; fixtures remain distinct from acceptance on an installed model.
+
+## Additional hosted text routes
+
+| Provider name | Native API | Supported settings |
+| --- | --- | --- |
+| `anthropic-messages` | Anthropic Messages | `max_output_tokens` (required), `thinking` with `disabled`, `summarized` or `omitted` |
+| `gemini-generate-content` | Gemini Developer API GenerateContent | `max_output_tokens` (required), boolean `include_thoughts` |
+
+Pass the credential, exact provider model ID and timeout when constructing
+the Client. A single optional leading system message is supported, followed
+by user-led text history. Both routes make one synchronous HTTPS request to
+their official API. Claude reports the selected model. Gemini returns the
+provider's `modelVersion` separately from the requested model ID because
+request IDs may be aliases. Gemini's `tokens_out` reports candidate tokens and
+`reasoning_tokens` reports thought tokens where available.
+
+The capture option exposes returned reasoning and never changes generation
+settings. Anthropic thinking is classified as a summary when the request
+explicitly selects summarised display. Signature and redaction data are opaque. These routes cover
+synchronous text and normalised terminal status. Streaming, tool execution,
+native continuation and multimodal inputs are outside their current scope.
+The routes have offline contract evidence. Live acceptance is pending.
+
+Native field references are the [Anthropic Messages API](https://platform.claude.com/docs/en/api/messages)
+and the [Gemini GenerateContent API](https://ai.google.dev/api/generate-content).
+
+## Typed offline recording and replay
+
+```python
+from modelito import ChatOptions, Client, Message
+from modelito.recording import TypedRecordingProvider, TypedReplayProvider
+
+messages = [Message("user", "Use a synthetic test prompt.")]
+settings = {"num_predict": 32}
+options = ChatOptions(capture_reasoning=True)
+real = Client("ollama", model="installed-model:tag")
+recording = Client(TypedRecordingProvider(real, "/tmp/typed-fixtures.sqlite3"))
+recording.chat(messages, settings, options=options)
+
+replay = Client(TypedReplayProvider("/tmp/typed-fixtures.sqlite3", model=real.model))
+response = replay.chat(messages, settings, options=options)
+```
+
+Use one provider configuration per cassette. Replay matches the model,
+validated messages, JSON settings and reasoning capture policy. Sync and
+stream calls use distinct entries. Stream recording preserves delta order,
+block identity and the verified terminal response. Closing or failing a
+stream before its terminal event leaves no partial entry. A missing entry
+raises `ReplayMissError` without provider or network activity.
+
+The SQLite cassette stores normalised answer text, selected reasoning and
+portable response metadata. Transcripts and settings contribute only to
+the request hash, which is a matching key and provides no confidentiality
+guarantee for guessable values. Use synthetic prompts and outputs in a
+private directory. The cassette rejects raw payload and continuation
+capture before inference and excludes provider-specific metadata.
+Existing legacy JSONL recording and replay remain available through
+`RecordingProvider` and `ReplayProvider`.

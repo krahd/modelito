@@ -157,7 +157,7 @@ successful file transfer or a synthetic HTTP fixture.
 
 ### User-mediated native installer handoff
 
-The unreleased Modelito provisioning candidate adds a separate, explicit
+Modelito provides a separate, explicit
 `RuntimeManager.handoff_installation_distribution()` method after verified
 download or validation. This operation is optional. It never runs during
 ordinary import, discovery, CI or user-interface startup.
@@ -228,3 +228,20 @@ performs system installation or accesses an existing user's model store. This
 candidate does not establish actual interactive installation, upgrade, or
 clean-machine application acceptance. Exact-head CI results must be checked
 before treating the new acquisition path as native evidence.
+
+### Native install and upgrade acceptance
+
+`scripts/check_native_ollama_install_upgrade.py` tests verified official
+0.40.18 and 0.40.19 releases in a disposable environment. It checks the
+installed CLI version, serves with the installed binary, and verifies the
+same named model and digest after the upgrade. The hosted Windows test runs
+the Authenticode-verified native unattended installer. The Linux and macOS
+tests use private prefixes with the native archive or signed app bundle.
+Interactive installation and clean-machine GUI onboarding require separate
+acceptance.
+
+On an Apple M1 Max, both private app installs passed signature, Gatekeeper,
+exact CLI/server version and typed inference checks. The pre-existing
+application and model store were outside the test directory. The macOS
+handoff remains manual. A local test of `hdiutil attach` against an inherited
+descriptor for a synthetic disk image failed with `Bad file descriptor`.

@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 23:58
+Last updated: 2026-12-08 00:06
 
 ## Project purpose
 
@@ -12,14 +12,35 @@ test fallbacks.
 
 ## Current state
 
-**Native install and upgrade acceptance:** the two-release runner now exercises
-Ollama 0.40.18 and 0.40.19 from pinned official distributions and verifies
-the exact installed CLI and a single model's digest and inference before and
-after upgrade. The Windows branch runs the signed unattended installer only
-on a disposable hosted runner. The macOS and Linux branches use private native
-installation directories. Native results are pending. The ordinary main CI run
-for the [official metadata framing repair](https://github.com/krahd/modelito/actions/runs/47964833334)
-passed after PR #88 merged.
+**Native install and upgrade acceptance ([PR #89](https://github.com/krahd/modelito/pull/89)):**
+Ollama 0.40.18 and 0.40.19 passed private Apple Silicon installation, app and
+CLI signature checks, Gatekeeper assessment, exact installed CLI and server
+version checks, and typed inference. The same `qwen3:0.6b` digest remained
+present after the upgrade. The native Linux x86_64 private-prefix job passed.
+The matrix also runs a signed unattended Windows installer only on a
+disposable hosted runner. The hosted macOS job also passed; the Windows result is pending.
+User-interactive installation remains open. An inherited-descriptor mount
+experiment with a synthetic image failed with `Bad file descriptor` on
+macOS. Production macOS automatic handoff still fails closed.
+
+**Live OpenAI Responses:** one separately approved request to
+`gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
+OpenAI transport returned `ModelitoProviderError`. The content-free report
+does not distinguish HTTP status. Live acceptance remains open and the
+request was not retried.
+
+**Additional capability candidates:** explicit Anthropic Messages and Gemini
+GenerateContent typed text routes and opt-in SQLite recording/replay for
+typed responses and completed event streams. Hosted routes have offline
+contract coverage. The Apple M1 Max Ollama benchmark observed median
+same-prefix answer TTFT of 20.3 ms on 0.40.18 and 11.9 ms on 0.40.19 for
+the same model and benchmark settings. Cross-runtime comparisons remain
+open. Details and scope are in [local runtimes](docs/LOCAL-RUNTIMES.md).
+The maintainer approved publishing 1.5.0 with outstanding acceptance limits
+documented.
+
+The [official metadata framing repair](https://github.com/krahd/modelito/actions/runs/47964833334)
+passed ordinary main CI after PR #88 merged.
 
 **Staging integrity (#87, merged):** the explicit official distribution download
 re-reads its flushed staging file through the held descriptor under the same
@@ -83,9 +104,9 @@ Published pins, native acceptance and release authorisation remain unchanged.
 
 | Surface | Implemented source capability | Remaining boundary |
 | --- | --- | --- |
-| Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | Native application acceptance and public activation; typed recording remains unsupported |
+| Typed inference | Strict native Ollama chat/generate and separate answer/reasoning events on the existing Client; opt-in BatLLM desktop/research consumption | Native application acceptance and public activation; opt-in typed recording available in candidate source |
 | Runtime management | Endpoint-bound downloads, inventory, explicit preparation, conservative POSIX lifecycle, running inventory and confirmed unload/delete | Native parity, ordinary consumer activation and actual legacy removal; established/shared services remain preserved |
-| Installation | Read-only discovery, official plans, exact-release SHA256/size and consent-bound non-overwriting download; Windows signed-installer and macOS DMG OS handoff candidate plus exact-version reinspection | Native actual interactive installer/update and clean first-run/signing acceptance; Linux tarball setup still manual, no consumer/default activation |
+| Installation | Read-only discovery, official plans, exact-release SHA256/size and consent-bound non-overwriting download; Windows signed-installer handoff and exact-version reinspection after a manual macOS or Linux step | Interactive first run and upgrade; automatic macOS handoff blocked on object identity |
 | Windows lifecycle | Explicit public RuntimeManager methods now dispatch on Windows to verified NTFS/ACL/receipt/lock native mechanisms; native Ollama candidate acceptance passed PR #80 | Published package release, broader native application acceptance and authorised consumer activation pending; no established-service shutdown authority |
 | Resource guidance | Read-only memory/disk evidence and conservative exact-tag catalogue guidance, adopted by both BatLLM interfaces | Native resource/store/selection evidence; no compatibility or performance guarantee |
 | Hosted typed route | Explicit synchronous `openai-responses` registration, bounded transport and headless BatLLM research consent | Paid/live acceptance, desktop selection and release; legacy `openai` remains Chat Completions; no implicit hosted substitution |
@@ -107,10 +128,8 @@ existing strict `openai-responses` client. Its seven applicable PR and eight
 subsequent main checks passed. One real request would require
 separately authorised `--allow-paid`, an explicitly supplied model, an
 environment credential, a bounded output-token allowance and a new report path.
-Its report contains no generated answer, exposed reasoning, raw payload,
-credentials or provider exception text. No billable request has been performed.
-Passing its offline controls cannot satisfy live-account, spending-consent,
-desktop credential-storage or publication gates.
+Its report excludes generated answers, reasoning, raw payloads, credentials and
+provider exception text. The approved live attempt is recorded above.
 
 The bounded official-distribution acquisition candidate adds
 `RuntimeManager.download_installation_distribution()`: one explicit user
@@ -126,13 +145,9 @@ interactive OS and clean-machine acceptance remain pending. See
 
 Merged PR #83 at `840fba43214833bf7d710c8d134bbf8fd27cd0b8` (eight applicable PR and eight main checks passed). The unreleased native installer-handoff source adds
 `RuntimeManager.handoff_installation_distribution()`, callable only after
-explicit user approval of a concrete verified official asset. Windows requires
-native Authenticode trust plus a second byte/identity verification before
-handoff via a fixed native PowerShell Start-Process command with scrubbed
-ambient credentials; macOS opens the
-exact verified DMG with LaunchServices without executing a shell script.
-Both return the unchanged `awaiting_user` plan, never an installed state.
-Linux archive execution/extraction is rejected. Native interactive OS
+explicit user approval of a concrete verified official asset. Later hardening replaced the original launch mechanisms. Windows now uses
+Authenticode under a native file guard and checks the suspended child identity.
+The returned plan remains `awaiting_user`. macOS and Linux use the manual step. Native interactive OS
 prompts, upgrades preserving user state and final consumer adoption remain
 unverified. See [installation contract](docs/RUNTIME-INSTALLATION.md).
 
@@ -227,17 +242,17 @@ fork is deferred until local integration and the public contract are stable.
 
 Published baseline and established surfaces:
 
-- Package metadata and the published baseline remain `1.4.9`; tag `v1.4.9`
-  identifies `65c7232bd8b13937a1f797ba90bbf78d7a3b9936`. Candidate metadata uses
-  the same version, so exact source origin is required to distinguish it.
+- The replacement candidate uses package version `1.5.0`. The latest
+  published release remains `1.4.9`; tag `v1.4.9` identifies
+  `65c7232bd8b13937a1f797ba90bbf78d7a3b9936`.
 - Python 3.10–3.12; MIT licence; hosted SDK dependencies remain optional.
 - Legacy providers include OpenAI, Anthropic/Claude, Gemini and Grok; local
   providers include Ollama, BaseRT, vllm-mlx, oMLX and generic compatible HTTP.
 - `modelito-serve` provides compatible models/chat-completions/embeddings routes;
   raw-capable adapters preserve protocol metadata. `modelito-doctor`, local
   benchmarking and read-only readiness diagnostics remain available.
-- Legacy JSONL `RecordingProvider`/`ReplayProvider` remain available; this does
-  not imply strict typed recording support.
+- Legacy JSONL and opt-in typed SQLite cassettes each retain their documented
+  schemas and replay contracts.
 - Follow-up raw-stream and served-stream cleanup repairs remain unreleased.
   Detailed historical source/check evidence is retained in PRs, dated audits
   and the earlier Git snapshots rather than treated as pending implementation.
@@ -735,9 +750,8 @@ Priority: complete the remaining native installation and hosted-provider accepta
 3. Monitor reports from consumers upgrading from releases before 1.4.6, particularly applications
    that relied on silent Ollama fallbacks; document explicit `strict=False`
    only for intentional legacy/offline use.
-4. Run the conversational benchmark on the target Apple-Silicon machine with
-   equivalent models/configurations and record results separately from runtime
-   marketing benchmarks.
+4. Compare available Apple Silicon runtimes with equivalent models and
+   configurations, using the recorded native Ollama benchmark as one baseline.
 5. Keep reviewing provider additions against the portable-common-surface rule.
 6. Continue monitoring Ollama raw passthrough behaviour and keep docs/tests
    aligned with OpenAI-compatible payload expectations.
@@ -784,4 +798,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 23:58
+Last updated: 2026-12-08 00:06

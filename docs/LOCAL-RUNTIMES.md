@@ -220,6 +220,8 @@ modelito-benchmark-local \
 
 If `--model` is omitted, the benchmark asks `/models` for the first advertised
 model. To sample the server process's RSS, add `--pid <server-pid>`.
+Use `--reasoning-effort` to send an explicit supported OpenAI-compatible
+setting. The result records the requested value.
 
 The benchmark records:
 
@@ -247,6 +249,22 @@ The JSON embeds the measurement caveats. In particular:
 For vllm-mlx specifically, its upstream `bench-serve` command is a useful
 second measurement because it reports TTFT, TPOT, throughput, cache deltas, and
 Metal memory using runtime-specific instrumentation.
+
+## Apple Silicon Ollama measurements
+
+A private Apple M1 Max run with 64 GiB RAM compared Ollama 0.40.18 and 0.40.19
+using the same `qwen3:0.6b` model digest, a 2,048-token context window, one
+parallel request, three warm repetitions, a 96-output-token budget and
+`reasoning_effort=none`. A typed inference check had already loaded the model
+in each process before the benchmark.
+
+| Ollama | First benchmark request TTFT | Median same-prefix TTFT | Median estimated warm decode |
+| --- | ---: | ---: | ---: |
+| 0.40.18 | 65.0 ms | 20.3 ms | 55.7 tokens/s |
+| 0.40.19 | 41.1 ms | 11.9 ms | 106.4 tokens/s |
+
+The benchmark measured one run per release on this machine. A comparative
+runtime ranking still requires equivalent BaseRT, vllm-mlx and oMLX runs.
 
 ## What to compare for conversational systems
 

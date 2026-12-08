@@ -2,7 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 1.5.0 - 2026-12-08
+
+- Add opt-in SQLite cassettes for portable typed responses and completed
+  event streams, with separate raw and continuation controls.
+- Add explicitly selected synchronous Anthropic Messages and Gemini
+  GenerateContent text routes, with provider-labelled reasoning summaries.
+- Verify two pinned official Ollama release installs and upgrades with a
+  disposable native acceptance matrix; record an Apple Silicon benchmark
+  with explicit reasoning control.
+- macOS installer handoff remains user-mediated. The install-and-upgrade
+  matrix covers private macOS and Linux installs and an unattended Windows
+  installer. Interactive acceptance and live OpenAI Responses acceptance
+  remain open.
 
 - Add explicit local runtime start/attach, receipt inspection and conservative
   stop assessment. A separate read-only lifecycle snapshot keeps direct protocol
@@ -12,8 +24,8 @@ All notable changes to this project will be documented in this file.
   to the new child's exact process and listening socket. Keep failure cleanup
   separately bounded and report its outcome, including context-release errors.
   Atomic private receipts record provenance without claiming exclusive use;
-  no established service is signalled. Windows private-state support remains
-  explicitly unavailable pending ACL implementation and native verification.
+  no established service is signalled. Windows uses native verified NTFS and
+  ACL state for explicit lifecycle operations.
 
 - Add a repeatable audit against the pinned actual Disk Organiser consumer,
   including its existing tests, SDK request/response behaviour and legacy
@@ -56,8 +68,7 @@ All notable changes to this project will be documented in this file.
   JSON. Native typed calls retain one generation attempt, a total deadline,
   configured token limits and the selected endpoint without redirects.
 - Document the paired BatLLM candidate and API/consumer compatibility inventory.
-  Typed recording remains subsequent work; no release pin or ordinary consumer
-  default changes in this candidate.
+  Consumer pins and ordinary installation defaults remain independently managed.
 
 - Preserve explicit first `error` events in non-strict raw Ollama and
   OpenAI-compatible streams instead of returning fabricated fallback output.

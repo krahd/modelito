@@ -68,6 +68,13 @@ def main() -> None:
     ):
         if not callable(getattr(runtime.RuntimeManager, name, None)):
             raise RuntimeError(f"Missing runtime operation: {name}")
+    recording = importlib.import_module("modelito.recording")
+    for name in ("TypedRecordingProvider", "TypedReplayProvider"):
+        if not callable(getattr(recording, name, None)):
+            raise RuntimeError(f"Missing typed recording export: {name}")
+    for route in ("anthropic-messages", "gemini-generate-content"):
+        if package.get_provider_capabilities(route) != frozenset({"typed_chat"}):
+            raise RuntimeError(f"Unexpected hosted typed capability: {route}")
     if not resources.portable_model_variants():
         raise RuntimeError("Missing curated model catalogue")
     if package.ChatOptions().capture_reasoning:

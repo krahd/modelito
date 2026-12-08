@@ -38,6 +38,7 @@ class ChatEventStream(Iterator[ChatEvent]):
         options: Optional[ChatOptions] = None,
         close: Optional[Callable[[], None]] = None,
         deadline_check: Optional[Callable[[], Any]] = None,
+        _commit: Optional[Callable[[Response], None]] = None,
     ):
         if options is not None and not isinstance(options, ChatOptions):
             raise ModelitoConfigurationError("options must be ChatOptions or None")
@@ -45,6 +46,7 @@ class ChatEventStream(Iterator[ChatEvent]):
         self._iterator: Optional[Iterator[ChatEvent]] = iter(events)
         self._close_callback = close
         self._deadline_check = deadline_check
+        self._commit = _commit
         self._lock = threading.Lock()
         self._active = False
         self._closed = False
@@ -198,6 +200,8 @@ class ChatEventStream(Iterator[ChatEvent]):
                 with self._lock:
                     if self._close_requested:
                         raise StopIteration
+                    if self._commit is not None:
+                        self._commit(event.response)
                     self._response = event.response
             return event
         except BaseException as exc:

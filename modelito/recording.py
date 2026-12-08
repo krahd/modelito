@@ -48,12 +48,15 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .messages import Response as _Response
+from ._typed_recording import TypedRecordingProvider, TypedReplayProvider
 
 __all__ = [
     "CassetteFormatError",
     "ReplayMissError",
     "RecordingProvider",
     "ReplayProvider",
+    "TypedRecordingProvider",
+    "TypedReplayProvider",
 ]
 
 
