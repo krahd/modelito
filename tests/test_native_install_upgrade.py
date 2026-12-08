@@ -226,7 +226,7 @@ def test_linux_unknown_architecture_never_defaults_to_amd64(monkeypatch):
 
 
 @pytest.mark.parametrize("case", [
-    "valid", "before_version", "after_version", "after_unverified",
+    "valid", "before_version", "after_version", "after_unverified", "after_failed_inspection",
     "before_remote", "after_remote", "after_digest", "after_missing",
     "after_duplicate", "after_manifest", "after_child_exit",
 ])
@@ -235,7 +235,7 @@ def test_upgrade_sample_requires_identity_on_both_sides_of_inference(monkeypatch
     release = "0.40.19"
     entry = SimpleNamespace(name=native.MODEL, digest=digest,
                             remote_model=None, remote_host=None)
-    observation = SimpleNamespace(version=release, verified_runtime=True)
+    observation = SimpleNamespace(version=release, verified_runtime=True, failure=None)
     runtime, process, client = Mock(), Mock(), Mock()
     runtime.endpoint = "http://127.0.0.1:12345"
     process.poll.return_value = None
@@ -250,7 +250,7 @@ def test_upgrade_sample_requires_identity_on_both_sides_of_inference(monkeypatch
 
     if case == "before_version":
         runtime.inspect.side_effect = [
-            observation, SimpleNamespace(version="0.40.18", verified_runtime=True),
+            observation, SimpleNamespace(version="0.40.18", verified_runtime=True, failure=None),
         ]
     if case == "before_remote":
         runtime.list_models.side_effect = [
@@ -260,9 +260,13 @@ def test_upgrade_sample_requires_identity_on_both_sides_of_inference(monkeypatch
 
     def infer(*args, **kwargs):
         if case == "after_version":
-            runtime.inspect.return_value = SimpleNamespace(version="0.40.18", verified_runtime=True)
+            runtime.inspect.return_value = SimpleNamespace(version="0.40.18", verified_runtime=True, failure=None)
         if case == "after_unverified":
-            runtime.inspect.return_value = SimpleNamespace(version=release, verified_runtime=None)
+            runtime.inspect.return_value = SimpleNamespace(version=release, verified_runtime=None, failure=None)
+        if case == "after_failed_inspection":
+            runtime.inspect.return_value = SimpleNamespace(
+                version=release, verified_runtime=True, failure=object(),
+            )
         if case == "after_remote":
             runtime.list_models.return_value = (
                 SimpleNamespace(name=native.MODEL, digest=digest,

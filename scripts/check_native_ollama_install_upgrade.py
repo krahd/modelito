@@ -304,7 +304,8 @@ def verify_sample_identity(runtime, process, store, release, digest):
     require(process.poll() is None, "installed_server_exited")
     observed = runtime.inspect(timeout=3)
     require(
-        observed.verified_runtime is True and observed.version == release,
+        observed.failure is None and observed.verified_runtime is True
+        and observed.version == release,
         "sample_server_identity_changed",
     )
     entries = runtime.list_models(timeout=15)
