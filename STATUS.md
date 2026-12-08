@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 13:26
+Last updated: 2026-12-08 16:07
 
 ## Project purpose
 
@@ -11,6 +11,8 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+The public 1.5.0 wheel omits the timeout catalogue. Installed timeout estimates use the built-in fallback. The packaging repair includes the tracked JSON in distributions and compares its installed bytes with the release source.
 
 **Modelito 1.5.0 is published.** Tag `v1.5.0` points to
 `2cbe013a7783c0f6592f0d0561521fd853203e7f`. All eight merged-main
@@ -840,4 +842,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 13:26
+Last updated: 2026-12-08 16:07
