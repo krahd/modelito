@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 16:40
+Last updated: 2026-12-08 16:53
 
 ## Project purpose
 
@@ -61,11 +61,27 @@ PR jobs and all eight [post-merge jobs](https://github.com/krahd/modelito/action
 passed at `03a9ca0e63a7aeacb1f06495aac2d29253d26b82`. This did not
 execute the installer.
 
-**Native Linux ARM64 install/upgrade candidate:** select the native
-`ubuntu-24.04-arm` hosted runner and pin both independently observed official
-ARM64 assets. Use the existing private-prefix installation, exact-version
-resume, typed inference and same-store upgrade harness; no system installation,
-interactive GUI or user device. Exact-head native and ordinary CI required.
+**Native Linux ARM64 install/upgrade (#94, merged):** native aarch64
+[private install/upgrade](https://github.com/krahd/modelito/actions/runs/48106565400/job/147619827808)
+passed using 1,704,011,634 / 1,705,316,386 verified official bytes,
+1627 / 1628 progress events, exact CLI 0.40.18 / 0.40.19 and identical
+inference/store digest
+`7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435`.
+All seven ordinary PR jobs and all eight
+[main jobs](https://github.com/krahd/modelito/actions/runs/48121758097)
+passed at `7693be3a758a5643960905fa10a6bdb39074716b`.
+**Native Linux ARM64 full lifecycle candidate (#95):** the initial
+[exact-head native job](https://github.com/krahd/modelito/actions/runs/48134316994/job/147718562662)
+passed with 1,704,011,634 verified official bytes, 1,627 acquisition progress
+observations, actual cancellation after 1,048,576 bytes and partial cleanup.
+The private 0.40.18 runtime verified 58 model pull progress events, typed and
+legacy inference, separate reasoning on all four typed paths, preparation,
+resource observations, exact store digest, conservative stop, owned-child
+cleanup, stale-digest/running-delete refusal, unload and named manifest removal.
+Seven ordinary PR jobs passed at the initial 1.5.0-based candidate.
+Reconciled with newer 1.5.1 main and guarded Windows signature harness changes;
+repeat exact-head native and ordinary CI before merge. Server-side cancellation,
+reclaimed bytes, interactive GUI and system installation remain unverified.
 
 **Live OpenAI Responses:** one separately approved request to
 `gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
@@ -846,4 +862,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 16:40
+Last updated: 2026-12-08 16:53

@@ -34,6 +34,8 @@ from modelito.runtime import (
 RELEASE = "0.40.18"
 ASSET = "ollama-linux-amd64.tar.zst"
 ASSET_SHA256 = "b82649006cb5b54ed1237fa2d1a26a7f939a4fd03150033759acbff7ff315adf"
+ARM64_ASSET = "ollama-linux-arm64.tar.zst"
+ARM64_ASSET_SHA256 = "63f01dae3b65641866991e75e2aecb7aed8a4041f4c2c3c7d92862c5a47ebed6"
 MAC_ASSET = "Ollama.dmg"
 MAC_ASSET_SHA256 = "78880366c6ecc18891bf32eb6dd7d132938aaf55fa8bc9007503701ad6d7d1ed"
 WIN_ASSET = "ollama-windows-amd64.zip"
@@ -503,8 +505,16 @@ def install_windows_zip(artifact, install, report):
     return cli
 
 
-def hosted_native_scope(system, machine, expected_mac_arch, expected_windows_arch=None):
+def hosted_native_scope(system, machine, expected_mac_arch, expected_windows_arch=None,
+                        expected_linux_arch=None):
     """Bind the report to the explicitly selected native runner architecture."""
+    if expected_linux_arch is not None:
+        if system == "linux" and not expected_mac_arch and not expected_windows_arch:
+            if machine == expected_linux_arch == "aarch64":
+                return "hosted_linux_arm64_isolated_native_ollama"
+            if machine == expected_linux_arch == "x86_64":
+                return "hosted_linux_isolated_native_ollama"
+        raise AcceptanceFailure("explicit_standard_hosted_architecture_mismatch")
     if (system == "win32" and machine.upper() == "AMD64"
             and expected_windows_arch == "AMD64" and not expected_mac_arch):
         return "hosted_windows_x64_isolated_native_ollama"
@@ -526,8 +536,6 @@ def run(args, report):
     temp = Path(os.environ["RUNNER_TEMP"]).resolve()
     mac = sys.platform == "darwin"
     windows = sys.platform == "win32"
-    asset = WIN_ASSET if windows else (MAC_ASSET if mac else ASSET)
-    expected_sha256 = MAC_ASSET_SHA256 if mac else ASSET_SHA256
     require(args.allow_native and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("MODELITO_ACCEPTANCE_RUNNER") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == "krahd/modelito",
@@ -536,7 +544,16 @@ def run(args, report):
     scope = hosted_native_scope(
         sys.platform, machine, os.environ.get("MODELITO_ACCEPTANCE_MAC_ARCH"),
         os.environ.get("MODELITO_ACCEPTANCE_WINDOWS_ARCH"),
+        os.environ.get("MODELITO_ACCEPTANCE_LINUX_ARCH"),
     )
+    if windows:
+        asset, expected_sha256 = WIN_ASSET, WIN_ASSET_SHA256
+    elif mac:
+        asset, expected_sha256 = MAC_ASSET, MAC_ASSET_SHA256
+    elif machine == "aarch64":
+        asset, expected_sha256 = ARM64_ASSET, ARM64_ASSET_SHA256
+    else:
+        asset, expected_sha256 = ASSET, ASSET_SHA256
     report["scope"] = scope
     report["architecture"] = machine
     if windows:
