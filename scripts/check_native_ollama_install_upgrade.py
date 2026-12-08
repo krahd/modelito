@@ -245,11 +245,18 @@ def sample(runtime, cli, env, stage, store, release, previous, benchmark):
                     base_url=runtime.endpoint + "/v1",
                     model=MODEL,
                     api_key=None,
-                    timeout=60,
-                    max_tokens=64,
+                    timeout=120,
+                    max_tokens=768,
                     repetitions=3,
                     context_turns=(1, 2, 4, 8),
                     pid=process.pid,
+                )
+                require(
+                    report["first_request"]["ttft_ms"] is not None
+                    and report["warm_prefix"]["reuse"]["median_ttft_ms"] is not None
+                    and all(row["median_ttft_ms"] is not None for row in report["context_scaling"])
+                    and report["cancellation"]["post_cancel_probe"]["ttft_ms"] is not None,
+                    "benchmark_answer_samples_missing",
                 )
                 with (stage / "benchmark.json").open("x", encoding="utf-8") as handle:
                     json.dump(report, handle, indent=2)
