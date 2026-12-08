@@ -87,27 +87,51 @@ def acquire(runtime, plan, root, release, cached_assets, size, digest):
     asset_name = ASSETS[sys.platform][0]
     if cached_assets is not None:
         asset = cached_assets / release / asset_name
+        observed = runtime.validate_installation_distribution(
+            plan,
+            artifact=asset,
+            release_version=release,
+            timeout=180,
+        )
+        require(observed == digest, "pinned_asset_digest_changed")
     else:
         destination = root / ("official-" + release)
         destination.mkdir()
-        asset = Path(
-            runtime.download_installation_distribution(
-                plan,
-                destination=destination / asset_name,
-                release_version=release,
-                max_bytes=size,
-                confirmed=True,
-                timeout=600,
-            )
+        asset = destination / asset_name
+        curl = (
+            Path(os.environ["SystemRoot"]) / "System32" / "curl.exe"
+            if sys.platform == "win32"
+            else Path("/usr/bin/curl")
+        )
+        subprocess.run(
+            [
+                str(curl),
+                "--disable",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--noproxy",
+                "*",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--max-time",
+                "600",
+                "--max-filesize",
+                str(size),
+                "--output",
+                str(asset),
+                f"https://github.com/ollama/ollama/releases/download/v{release}/{asset_name}",
+            ],
+            check=True,
+            timeout=630,
+        )
+        _recheck_installation_asset(
+            asset, digest, time.monotonic() + 180, CancellationToken()
         )
     require(asset.stat().st_size == size, "pinned_asset_size_changed")
-    observed = runtime.validate_installation_distribution(
-        plan,
-        artifact=asset,
-        release_version=release,
-        timeout=180,
-    )
-    require(observed == digest, "pinned_asset_digest_changed")
     return asset
 
 
@@ -246,7 +270,8 @@ def sample(runtime, cli, env, stage, store, release, previous, benchmark):
                     model=MODEL,
                     api_key=None,
                     timeout=120,
-                    max_tokens=768,
+                    max_tokens=96,
+                    reasoning_effort="none",
                     repetitions=3,
                     context_turns=(1, 2, 4, 8),
                     pid=process.pid,
@@ -254,8 +279,12 @@ def sample(runtime, cli, env, stage, store, release, previous, benchmark):
                 require(
                     report["first_request"]["ttft_ms"] is not None
                     and report["warm_prefix"]["reuse"]["median_ttft_ms"] is not None
-                    and all(row["median_ttft_ms"] is not None for row in report["context_scaling"])
-                    and report["cancellation"]["post_cancel_probe"]["ttft_ms"] is not None,
+                    and all(
+                        row["median_ttft_ms"] is not None
+                        for row in report["context_scaling"]
+                    )
+                    and report["cancellation"]["post_cancel_probe"]["ttft_ms"]
+                    is not None,
                     "benchmark_answer_samples_missing",
                 )
                 with (stage / "benchmark.json").open("x", encoding="utf-8") as handle:
