@@ -34,6 +34,10 @@ class ModelitoBadResponseError(LLMProviderError):
     pass
 
 
+class ModelitoModelMismatchError(ModelitoBadResponseError):
+    """The provider returned a different model from the explicitly requested ID."""
+
+
 class ModelitoProviderError(LLMProviderError):
     """Raised for provider-side errors (e.g. HTTP 5xx, internal failure).
 
@@ -41,6 +45,7 @@ class ModelitoProviderError(LLMProviderError):
     """
 
     http_status: int | None = None
+    provider_code: str | None = None
 
 
 class ModelitoModelNotFoundError(LLMProviderError):

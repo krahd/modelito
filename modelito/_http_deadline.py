@@ -15,6 +15,7 @@ import ssl
 import threading
 import time
 from typing import Any, Callable
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import (
     HTTPHandler,
@@ -228,7 +229,7 @@ class _AllowlistedHTTPSRedirect(HTTPRedirectHandler):
 def urlopen(
     url, timeout=60.0, *, cancellation=None, follow_redirects=True,
     use_proxies=True, resolved_addresses=None, on_connection=None,
-    strict_ndjson=False, allowed_redirect_hosts=None,
+    strict_ndjson=False, allowed_redirect_hosts=None, return_http_errors=False,
 ):
     """Open one request with a total deadline and optional cancellation.
 
@@ -594,7 +595,14 @@ def urlopen(
             handlers.append(_NoRedirect())
         elif allowed_redirect_hosts is not None:
             handlers.append(_AllowlistedHTTPSRedirect(allowed_redirect_hosts))
-        with build_opener(*handlers).open(url, timeout=timeout) as response:
+        try:
+            response = build_opener(*handlers).open(url, timeout=timeout)
+        except HTTPError as error:
+            if not return_http_errors:
+                raise
+            # Read optional diagnostics under the same deadline as the request.
+            response = error
+        with response:
             yield response
             remaining()
     except Exception as exc:

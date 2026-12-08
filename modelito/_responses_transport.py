@@ -9,10 +9,11 @@ import re
 import threading
 import time
 from typing import Any, Iterable
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 from urllib.request import Request
 
 from ._http_deadline import CancellationToken, urlopen
+from ._responses_errors import responses_failure, responses_http_error_code
 from ._responses_output import parse_responses_output
 from ._strict_json import loads
 from .exceptions import (
@@ -84,15 +85,21 @@ def build_responses_request(
     return result
 
 
-def _http_failure(status: int) -> ModelitoProviderError:
+def _http_failure(response) -> ModelitoProviderError:
+    status = response.status
+    code = None
+    if status >= 400 and response.headers.get_content_type() == "application/json":
+        limit = 8192
+        data = response.read(limit + 1)
+        length = response.headers.get("Content-Length")
+        if length is None or length.strip() == str(len(data)):
+            code = responses_http_error_code(data)
     category = {
         400: "request rejected", 401: "authentication rejected",
         403: "permission denied", 404: "resource unavailable",
         429: "rate limit or quota", 402: "billing or payment required",
     }.get(status, "request failed")
-    error = ModelitoProviderError(f"Responses API {category} (HTTP {status})")
-    error.http_status = status
-    return error
+    return responses_failure(f"Responses API {category} (HTTP {status})", code, status)
 
 
 def _control_evidence(payload: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
@@ -181,31 +188,29 @@ def request_responses(
         headers={"Authorization": "Bearer " + api_key,
                  "Content-Type": "application/json", "Accept": "application/json"},
     )
+    failure_status = None
     try:
         with urlopen(
             request, timeout=remaining(), cancellation=CancellationToken(),
-            follow_redirects=False, use_proxies=False,
+            follow_redirects=False, use_proxies=False, return_http_errors=True,
         ) as response:
             if response.status != 200:
-                raise _http_failure(response.status)
+                failure_status = response.status
+                raise _http_failure(response)
             if response.headers.get_content_type() != "application/json":
                 raise ModelitoBadResponseError("Responses API returned a non-JSON response")
             request_ids = response.headers.get_all("x-request-id", [])
             body = response.read(_MAX_RESPONSE_BYTES + 1)
             if len(body) > _MAX_RESPONSE_BYTES or response.length not in (None, 0):
                 raise ModelitoBadResponseError("Responses API body exceeds limit or is incomplete")
-    except HTTPError as exc:
-        exc.close()
-        raise _http_failure(exc.code) from None
-    except TimeoutError:
-        raise ModelitoTimeoutError("Responses request deadline exceeded") from None
-    except URLError as exc:
-        if isinstance(exc.reason, TimeoutError):
+    except (OSError, http.client.HTTPException) as exc:
+        if failure_status is not None:
+            raise responses_failure(f"Responses API request failed (HTTP {failure_status})",
+                                    None, failure_status) from None
+        if isinstance(exc, TimeoutError) or (isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)):
             raise ModelitoTimeoutError("Responses request deadline exceeded") from None
-        raise ModelitoConnectionError("Responses connection failed") from None
-    except http.client.HTTPException:
-        raise ModelitoBadResponseError("Responses API transport returned an invalid response") from None
-    except OSError:
+        if isinstance(exc, http.client.HTTPException):
+            raise ModelitoBadResponseError("Responses API transport returned an invalid response") from None
         raise ModelitoConnectionError("Responses connection failed") from None
     remaining()
     try:
