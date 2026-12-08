@@ -220,6 +220,8 @@ modelito-benchmark-local \
 
 If `--model` is omitted, the benchmark asks `/models` for the first advertised
 model. To sample the server process's RSS, add `--pid <server-pid>`.
+Use `--reasoning-effort` to send an explicit supported OpenAI-compatible
+setting. The result records the requested value.
 
 The benchmark records:
 
@@ -247,6 +249,32 @@ The JSON embeds the measurement caveats. In particular:
 For vllm-mlx specifically, its upstream `bench-serve` command is a useful
 second measurement because it reports TTFT, TPOT, throughput, cache deltas, and
 Metal memory using runtime-specific instrumentation.
+
+## Apple Silicon measurements
+
+An Apple M1 Max with 64 GiB RAM ran each server separately. The same
+conversational prompts used temperature zero, three warm repetitions, a
+96-output-token budget and one request at a time. A successful inference
+probe loaded the model before each benchmark. Ollama used the same
+`qwen3:0.6b` manifest digest on both releases and a 2,048-token context window.
+oMLX and MLX-LM used identical pinned MLX 4-bit weights from
+[Qwen3-0.6B-4bit](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit/tree/73e3e38d981303bc594367cd910ea6eb48349da8).
+Ollama and oMLX received `reasoning_effort=none`. MLX-LM ran with
+`enable_thinking=false` in its chat template. oMLX used a fresh 512 MB
+paged SSD cache. MLX-LM used its default prompt cache.
+
+| Runtime | First benchmark request TTFT | Median same-prefix TTFT | Median estimated warm decode |
+| --- | ---: | ---: | ---: |
+| Ollama 0.40.18 | 65.0 ms | 20.3 ms | 55.7 tokens/s |
+| Ollama 0.40.19 | 41.1 ms | 11.9 ms | 106.4 tokens/s |
+| oMLX 0.8.4 | 248.7 ms | 84.8 ms | 106.1 tokens/s |
+| MLX-LM 0.32.2 | 157.5 ms | 30.5 ms | 71.0 tokens/s |
+
+Each row represents one benchmark invocation. Ollama uses another model
+conversion and quantisation format, so differences cannot be attributed
+solely to the runtime. BaseRT and vllm-mlx were unavailable on the test
+machine. The portable and Mac runtime defaults remain independent of these
+measurements.
 
 ## What to compare for conversational systems
 

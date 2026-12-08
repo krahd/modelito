@@ -19,6 +19,7 @@ import platform
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Type, Union, cast
 from .config import load_config
 from .provider_registry import (
+    EXPLICIT_HOSTED_PROVIDERS,
     get_provider,
     list_embedders,
     list_providers,
@@ -84,9 +85,9 @@ class Client:
                 auto_probe_timeout=auto_probe_timeout,
                 provider_kwargs=kwargs,
             )
-            if provider_name == "openai-responses" and self._normalize_provider_name(provider) != provider_name:
+            if provider_name in EXPLICIT_HOSTED_PROVIDERS and self._normalize_provider_name(provider) != provider_name:
                 raise ModelitoConfigurationError(
-                    "Responses requires explicit provider selection; auto is not consent"
+                    "Hosted typed chat requires explicit provider selection; auto is not consent"
                 )
             resolved_provider = get_provider(provider_name, model=model, **kwargs)
             if resolved_provider is None:

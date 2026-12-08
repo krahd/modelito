@@ -106,6 +106,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Read candidate version from source metadata
+        run: |
+          candidate_version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          echo "MODELITO_CANDIDATE_VERSION=$candidate_version" >> "$GITHUB_ENV"
       - name: Create an isolated core development environment
         run: |
           python -m venv "$RUNNER_TEMP/consumer-env"
@@ -114,14 +118,14 @@ jobs:
         run: |
           "$RUNNER_TEMP/consumer-env/bin/python" scripts/check_disk_organiser_compatibility.py \
             --consumer-checkout "$GITHUB_WORKSPACE/_consumer_fixture" \
-            --expected-sdk-version 1.4.9 \
+            --expected-sdk-version "$MODELITO_CANDIDATE_VERSION" \
             --output-json "$RUNNER_TEMP/disk-consumer-core.json"
       - name: Verify the existing optional HTTP fallback
         run: |
           "$RUNNER_TEMP/consumer-env/bin/python" -m pip install requests
           "$RUNNER_TEMP/consumer-env/bin/python" scripts/check_disk_organiser_compatibility.py \
             --consumer-checkout "$GITHUB_WORKSPACE/_consumer_fixture" \
-            --expected-sdk-version 1.4.9 \
+            --expected-sdk-version "$MODELITO_CANDIDATE_VERSION" \
             --output-json "$RUNNER_TEMP/disk-consumer-requests.json"
       - name: Preserve exact audit evidence
         if: always()

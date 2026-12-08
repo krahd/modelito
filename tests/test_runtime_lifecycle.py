@@ -108,16 +108,20 @@ class Peer:
             address_family = socket.AF_INET6
 
         server_class = IPv6Server if ":" in host else ThreadingHTTPServer
-        self.server = server_class((host, 0), Handler, bind_and_activate=False)
-        self.server.server_bind()
-        self.address = self.server.server_address
+        self.server_class = server_class
+        self.handler_class = Handler
+        # macOS can leave a connection to a bound, non-listening port pending.
+        # The absent fixture must model a genuinely unbound endpoint.
+        with socket.socket(server_class.address_family, socket.SOCK_STREAM) as reservation:
+            reservation.bind((host, 0))
+            self.address = reservation.getsockname()
         self.port = self.address[1]
         label = f"[{host}]" if ":" in host else host
         self.endpoint = f"http://{label}:{self.port}"
 
     def start(self):
         if not self.active:
-            self.server.server_activate()
+            self.server = self.server_class(self.address[:2], self.handler_class)
             self.thread = threading.Thread(
                 target=lambda: self.server.serve_forever(poll_interval=0.01), daemon=True
             )
@@ -131,7 +135,7 @@ class Peer:
             self.thread.join(timeout=2)
             assert not self.thread.is_alive()
             self.active = False
-        self.server.server_close()
+            self.server.server_close()
 
 
 @contextmanager
