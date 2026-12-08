@@ -56,6 +56,9 @@ def main() -> None:
     if package.__version__ != expected_version or metadata.version != expected_version:
         raise RuntimeError("Installed package version does not match source")
     count = verify_sources(checkout / "modelito", installed)
+    catalogue = Path("data", "ollama_remote_timeout_catalog.json")
+    if (installed / catalogue).read_bytes() != (checkout / "modelito" / catalogue).read_bytes():
+        raise RuntimeError("Installed timeout catalogue differs from the release source")
 
     runtime = importlib.import_module("modelito.runtime")
     resources = importlib.import_module("modelito.resources")

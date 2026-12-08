@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.5.1 - 2026-12-08
+
+- Ship the timeout catalogue in the source distribution and wheel. Verify that installed catalogue bytes match the release source.
+- Preserve observed HTTP status in content-free hosted failure diagnostics. Local inference and runtime APIs retain their 1.5.0 contracts.
+
 ## 1.5.0 - 2026-12-08
 
 - Add opt-in SQLite cassettes for portable typed responses and completed
