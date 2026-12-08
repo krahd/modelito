@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 15:43
+Last updated: 2026-12-08 16:53
 
 ## Project purpose
 
@@ -11,6 +11,12 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+**Modelito 1.5.1 is published.** Tag `v1.5.1` points to `ecc2f07f9041e6b12cb23b165bfa7ff46e55101d`. All eight merged-main checks passed. The public sdist and wheel matched PyPI’s SHA-256 values, passed twine and contained the exact tracked timeout catalogue. The wheel SHA-256 is `40142f6463ddf93d50f84cc0b8cd997b3e75dde6ca12a9f40e47b901e5fd2ac4`. A fresh uncached index installation passed dependency checks and matched all 57 package sources. The 1.5.0 public wheel omitted the catalogue, causing its timeout estimator to use the built-in fallback. [PyPI](https://pypi.org/project/modelito/1.5.1/) · [Trusted publishing](https://github.com/krahd/modelito/actions/runs/48142137520)
+
+There were zero registered self-hosted runners. Both the release candidate and freshly installed public wheel passed the maintainer fallback on Apple Silicon with existing Ollama 0.40.16 and `smollm2:latest`: `python -I scripts/check_native_ollama.py --endpoint http://127.0.0.1:11434 --model smollm2:latest --allow-inference --check-legacy`. This exercised typed chat, generate, their streams and legacy compatibility. Installer, download and update controls remained disabled.
+
+The hosted Windows standalone archive check now verifies the extracted CLI with the guarded Authenticode helper. A BatLLM consumer run exposed a stale reference in this acceptance script.
 
 **Modelito 1.5.0 is published.** Tag `v1.5.0` points to
 `2cbe013a7783c0f6592f0d0561521fd853203e7f`. All eight merged-main
@@ -64,11 +70,18 @@ inference/store digest
 All seven ordinary PR jobs and all eight
 [main jobs](https://github.com/krahd/modelito/actions/runs/48121758097)
 passed at `7693be3a758a5643960905fa10a6bdb39074716b`.
-A follow-up candidate extends the existing full Linux native harness to an
-explicit aarch64 runner: actual acquisition cancellation, managed lifecycle,
-model pull, typed/legacy inference, resource observations and verified
-unload/removal in a disposable private store. Exact-head native and ordinary
-CI remain required. No system installation, interactive GUI or user device.
+**Native Linux ARM64 full lifecycle candidate (#95):** the initial
+[exact-head native job](https://github.com/krahd/modelito/actions/runs/48134316994/job/147718562662)
+passed with 1,704,011,634 verified official bytes, 1,627 acquisition progress
+observations, actual cancellation after 1,048,576 bytes and partial cleanup.
+The private 0.40.18 runtime verified 58 model pull progress events, typed and
+legacy inference, separate reasoning on all four typed paths, preparation,
+resource observations, exact store digest, conservative stop, owned-child
+cleanup, stale-digest/running-delete refusal, unload and named manifest removal.
+Seven ordinary PR jobs passed at the initial 1.5.0-based candidate.
+Reconciled with newer 1.5.1 main and guarded Windows signature harness changes;
+repeat exact-head native and ordinary CI before merge. Server-side cancellation,
+reclaimed bytes, interactive GUI and system installation remain unverified.
 
 **Live OpenAI Responses:** one separately approved request to
 `gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
@@ -849,4 +862,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 15:43
+Last updated: 2026-12-08 16:53

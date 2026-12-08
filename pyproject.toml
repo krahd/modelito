@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modelito"
-version = "1.5.0"
+version = "1.5.1"
 description = "Lightweight Python abstractions and connectors for hosted and local LLM providers."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -54,3 +54,6 @@ include = ["modelito*"]
 # change semantics when the unpinned development dependency advances.
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
+
+[tool.setuptools.package-data]
+modelito = ["data/ollama_remote_timeout_catalog.json"]

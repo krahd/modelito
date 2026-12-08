@@ -13,7 +13,6 @@ import os
 from pathlib import Path, PureWindowsPath
 import platform
 import re
-import runpy
 import shutil
 import signal
 import stat
@@ -26,6 +25,7 @@ import zipfile
 from unittest.mock import patch
 
 from modelito import _runtime_installation, _runtime_lifecycle, ollama_service
+from modelito._windows_private_state import guard_windows_distribution
 from modelito._http_deadline import _direct_origin
 from modelito.runtime import (
     CancellationToken, DownloadProgress, RuntimeCancelledError, RuntimeManager, RuntimeOperationError,
@@ -478,8 +478,10 @@ def install_windows_zip(artifact, install, report):
             and _runtime_installation._ordinary_file(artifact.lstat())
             and artifact.stat().st_size == size, "windows_archive_path_or_size")
     with artifact.open("rb") as source:
-        observed = hashlib.file_digest(source, "sha256").hexdigest()
-        require(observed == digest, "pinned_release_digest_changed")
+        observed = hashlib.sha256()
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            observed.update(block)
+        require(observed.hexdigest() == digest, "pinned_release_digest_changed")
         source.seek(0)
         with zipfile.ZipFile(source) as archive:
             members = windows_zip_members(archive)
@@ -495,8 +497,10 @@ def install_windows_zip(artifact, install, report):
     cli = install / "ollama.exe"
     require(cli.is_file() and cli.resolve(strict=True) == cli,
             "installed_cli_outside_staging")
-    verifier = runpy.run_path(str(Path(__file__).with_name("check_hosted_windows_distribution.py")))
-    verifier["verify_authenticode"](cli)
+    with guard_windows_distribution(str(cli)) as guard:
+        _runtime_installation._verify_windows_installer_signature(
+            Path(guard.verification_path), time.monotonic() + 180, CancellationToken(),
+        )
     report["windows_cli_authenticode_valid"] = True
     return cli
 
