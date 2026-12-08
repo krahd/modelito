@@ -20,6 +20,7 @@ import sys
 import modelito
 from modelito import ChatOptions, Client
 from modelito.messages import Message
+from modelito.exceptions import ModelitoProviderError
 
 
 class AcceptanceFailure(RuntimeError):
@@ -175,6 +176,10 @@ def main(argv: list[str] | None = None) -> int:
             # messages are never written, even on remote failure.
             report["failure_code"] = "operation_failed"
             report["exception_type"] = type(exc).__name__
+            if isinstance(exc, ModelitoProviderError):
+                status = exc.http_status
+                if type(status) is int and 100 <= status <= 599:
+                    report["http_status"] = status
         else:
             report["result"] = "passed"
         finally:

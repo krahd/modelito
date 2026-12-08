@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 00:21
+Last updated: 2026-12-08 05:13
 
 ## Project purpose
 
@@ -38,7 +38,10 @@ macOS. Production macOS automatic handoff still fails closed.
 `gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
 OpenAI transport returned `ModelitoProviderError`. The content-free report
 does not distinguish HTTP status. Live acceptance remains open and the
-request was not retried.
+request was not retried. A focused source candidate now records only an
+observed numeric HTTP status in the content-free failure report, with offline
+transport/runner regressions; exact-head CI remains pending. No status is
+inferred for the earlier attempt, and no additional paid call is authorised.
 
 **Additional provider and recording capabilities:** explicit Anthropic Messages and Gemini
 GenerateContent typed text routes and opt-in SQLite recording/replay for
@@ -810,4 +813,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 00:21
+Last updated: 2026-12-08 05:13

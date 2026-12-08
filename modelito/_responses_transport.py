@@ -90,7 +90,9 @@ def _http_failure(status: int) -> ModelitoProviderError:
         403: "permission denied", 404: "resource unavailable",
         429: "rate limit or quota", 402: "billing or payment required",
     }.get(status, "request failed")
-    return ModelitoProviderError(f"Responses API {category} (HTTP {status})")
+    error = ModelitoProviderError(f"Responses API {category} (HTTP {status})")
+    error.http_status = status
+    return error
 
 
 def _control_evidence(payload: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:

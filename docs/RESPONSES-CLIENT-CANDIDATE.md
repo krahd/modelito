@@ -59,11 +59,17 @@ reconstructed. The report includes fixed status codes, source digest, model
 identity and counts, not the credential, raw response, provider exception
 bodies, generated text or reasoning text. It refuses to overwrite evidence.
 Raw capture is transient for verification, not permission to retain it.
+On a provider failure, an optional numeric `http_status` records the observed
+HTTP status when available; no status is inferred from exception text, and
+no response body, headers or request ID is copied. A status alone does not
+identify a specific provider-side cause (for example, 429 may be quota or rate
+limiting). Failure does not permit an automatic second request.
 
 Output-token limits and a timeout do **not** cap API charges, input-token
 costs or provider-side retention. An actual run requires explicit separate
-approval of the selected account/model and possible charges; no paid request
-has been executed by this implementation. Offline regressions exercise
+approval of the selected account/model and possible charges. The earlier
+approved attempt failed without recording an HTTP status; the diagnostic
+change does not establish the cause or authorise another request. Offline regressions exercise
 gating, exact-request semantics, redaction, incomplete/refused/changed-model
 responses and one-attempt behaviour. They are not live acceptance.
 A passing one-request report would not establish desktop credential storage,

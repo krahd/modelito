@@ -35,9 +35,12 @@ class ModelitoBadResponseError(LLMProviderError):
 
 
 class ModelitoProviderError(LLMProviderError):
-    """Raised for provider-side errors (e.g. HTTP 5xx, internal failure)."""
+    """Raised for provider-side errors (e.g. HTTP 5xx, internal failure).
 
-    pass
+    HTTP adapters may attach an observed numeric status; absent evidence is None.
+    """
+
+    http_status: int | None = None
 
 
 class ModelitoModelNotFoundError(LLMProviderError):
