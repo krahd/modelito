@@ -1,0 +1,401 @@
+"""Run a pinned Ollama install and upgrade in disposable native environments."""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from pathlib import Path
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+
+from modelito import ChatOptions, Client
+from modelito._http_deadline import _direct_origin
+from modelito._runtime_installation import (
+    _recheck_installation_asset,
+    _verify_windows_installer_signature,
+)
+from modelito._windows_private_state import guard_windows_distribution
+from modelito.runtime import CancellationToken, RuntimeManager
+
+# Under python -I the checkout scripts directory is deliberately absent.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_hosted_native_ollama import (  # noqa: E402
+    AcceptanceFailure,
+    MODEL,
+    MODEL_DIGEST_PREFIX,
+    install_macos_dmg,
+    new_endpoint,
+    require,
+    verify_serving_store_manifest,
+)
+
+RELEASES = ("0.40.18", "0.40.19")
+ASSETS = {
+    "darwin": (
+        "Ollama.dmg",
+        (232758599, "78880366c6ecc18891bf32eb6dd7d132938aaf55fa8bc9007503701ad6d7d1ed"),
+        (233223838, "c938989f515977d56e8b4000573c9643b02aa0e8961f7c76c9c82e6aa7213bbf"),
+    ),
+    "linux": (
+        "ollama-linux-amd64.tar.zst",
+        (
+            1648243083,
+            "b82649006cb5b54ed1237fa2d1a26a7f939a4fd03150033759acbff7ff315adf",
+        ),
+        (
+            1649689331,
+            "8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f",
+        ),
+    ),
+    "win32": (
+        "OllamaSetup.exe",
+        (
+            1953587080,
+            "ad2bb47aa969b21cf8dd81b2d9f9a6d5030270ed242ef55087118c37c510acc2",
+        ),
+        (
+            1953925384,
+            "8b5714e2516809bd8b95d136d42846df2d98b87df514cd5508eb69b5e5f43143",
+        ),
+    ),
+}
+
+
+def verify_host(root: Path) -> None:
+    if sys.platform == "darwin":
+        require(
+            platform.machine() in ("arm64", "x86_64"), "unsupported_macos_architecture"
+        )
+        return
+    require(
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("MODELITO_INSTALL_RUNNER") == "github-hosted"
+        and os.environ.get("GITHUB_REPOSITORY") == "krahd/modelito"
+        and root.parent == Path(os.environ["RUNNER_TEMP"]).resolve()
+        and (sys.platform, platform.machine())
+        in (("linux", "x86_64"), ("win32", "AMD64")),
+        "standard_disposable_hosted_runner_required",
+    )
+
+
+def acquire(runtime, plan, root, release, cached_assets, size, digest):
+    asset_name = ASSETS[sys.platform][0]
+    if cached_assets is not None:
+        asset = cached_assets / release / asset_name
+    else:
+        destination = root / ("official-" + release)
+        destination.mkdir()
+        asset = Path(
+            runtime.download_installation_distribution(
+                plan,
+                destination=destination / asset_name,
+                release_version=release,
+                max_bytes=size,
+                confirmed=True,
+                timeout=600,
+            )
+        )
+    require(asset.stat().st_size == size, "pinned_asset_size_changed")
+    observed = runtime.validate_installation_distribution(
+        plan,
+        artifact=asset,
+        release_version=release,
+        timeout=180,
+    )
+    require(observed == digest, "pinned_asset_digest_changed")
+    return asset
+
+
+def apply_release(asset, install, stage, digest, env, report):
+    if sys.platform == "win32":
+        # The upstream installer may start the tray app and kill matching
+        # processes. This branch runs only in the disposable hosted image.
+        deadline = time.monotonic() + 180
+        token = CancellationToken()
+        with guard_windows_distribution(str(asset)) as guard:
+            bound = Path(guard.verification_path)
+            _recheck_installation_asset(bound, digest, deadline, token)
+            _verify_windows_installer_signature(bound, deadline, token)
+            _recheck_installation_asset(bound, digest, deadline, token)
+            subprocess.run(
+                [str(asset), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                check=True,
+                timeout=480,
+                cwd=stage,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        report["authenticode"] = "valid"
+        return install / "ollama.exe"
+
+    prepared = stage / "prepared"
+    prepared.mkdir()
+    if sys.platform == "darwin":
+        cli = install_macos_dmg(asset, prepared, stage, report)
+    else:
+        subprocess.run(
+            [
+                "/usr/bin/tar",
+                "--zstd",
+                "--no-same-owner",
+                "--no-same-permissions",
+                "-xf",
+                str(asset),
+                "-C",
+                str(prepared),
+            ],
+            check=True,
+            timeout=240,
+        )
+        cli = prepared / "bin" / "ollama"
+    relative = cli.relative_to(prepared)
+    if install.exists():
+        install.rename(stage / "replaced")
+        try:
+            prepared.rename(install)
+        except OSError:
+            (stage / "replaced").rename(install)
+            raise
+        shutil.rmtree(stage / "replaced")
+    else:
+        prepared.rename(install)
+    return install / relative
+
+
+@contextmanager
+def server(cli, endpoint, env, log):
+    with (
+        log.open("xb") as output,
+        subprocess.Popen(
+            [str(cli), "serve"],
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            env={**env, "OLLAMA_HOST": endpoint},
+            cwd=log.parent,
+        ) as process,
+    ):
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
+
+
+def sample(runtime, cli, env, stage, store, release, previous, benchmark):
+    deadline = time.monotonic() + 90
+    with server(cli, runtime.endpoint, env, stage / "serve.log") as process:
+        with _direct_origin(runtime.endpoint):
+            while time.monotonic() < deadline:
+                require(process.poll() is None, "installed_server_exited")
+                observed = runtime.inspect(timeout=3)
+                if observed.version is not None:
+                    require(observed.version == release, "wrong_server_version")
+                    break
+                time.sleep(0.5)
+            else:
+                require(False, "installed_server_not_ready")
+            before = {
+                entry.name: entry.digest for entry in runtime.list_models(timeout=15)
+            }
+            if previous is None:
+                require(not before, "clean_store_not_empty")
+                with runtime.download(MODEL, timeout=360) as download:
+                    for _ in download:
+                        pass
+                    require(download.result is not None, "model_download_not_verified")
+                    digest = download.result.installed_model.digest
+                require(
+                    isinstance(digest, str)
+                    and digest.removeprefix("sha256:").startswith(MODEL_DIGEST_PREFIX),
+                    "model_digest_changed",
+                )
+            else:
+                require(before == {MODEL: previous}, "upgraded_store_not_preserved")
+                digest = previous
+            require(digest is not None, "model_digest_missing")
+            verify_serving_store_manifest(store, digest.removeprefix("sha256:"))
+            answer = Client(
+                "ollama", host=runtime.endpoint, model=MODEL, timeout=90
+            ).chat(
+                ["Reply with the word OK."],
+                {"num_predict": 512},
+                options=ChatOptions(),
+            )
+            require(
+                answer.status == "completed" and bool(answer.text.strip()),
+                "native_inference_failed",
+            )
+            if benchmark:
+                from modelito.local_benchmark import run_benchmark
+
+                report = run_benchmark(
+                    provider="ollama",
+                    base_url=runtime.endpoint + "/v1",
+                    model=MODEL,
+                    api_key=None,
+                    timeout=60,
+                    max_tokens=64,
+                    repetitions=3,
+                    context_turns=(1, 2, 4, 8),
+                    pid=process.pid,
+                )
+                with (stage / "benchmark.json").open("x", encoding="utf-8") as handle:
+                    json.dump(report, handle, indent=2)
+        return digest
+
+
+def run(root, cached_assets, benchmark, report):
+    verify_host(root)
+    require(
+        root.is_absolute() and root.parent.resolve(strict=True) == root.parent,
+        "absolute_resolved_parent_required",
+    )
+    windows = sys.platform == "win32"
+    install = (
+        Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Ollama"
+        if windows
+        else root / "install"
+    )
+    require(not install.exists(), "fresh_install_directory_required")
+    root.mkdir(mode=0o700)
+    home, scratch, store = (root / label for label in ("home", "tmp", "models"))
+    for folder in (home, scratch, store):
+        folder.mkdir(mode=0o700)
+
+    # Preserve only OS execution variables needed by the actual installer.
+    env = {
+        name: os.environ[name]
+        for name in (
+            "SystemRoot",
+            "WINDIR",
+            "COMSPEC",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "ProgramData",
+            "ProgramFiles",
+            "SystemDrive",
+            "USERNAME",
+        )
+        if windows and name in os.environ
+    }
+    system_path = (
+        str(Path(env["SystemRoot"]) / "System32")
+        if windows
+        else "/usr/bin:/bin:/usr/sbin"
+    )
+    env.update(
+        {
+            "HOME": str(home),
+            "TMPDIR": str(scratch),
+            "TEMP": str(scratch),
+            "TMP": str(scratch),
+            "PATH": system_path,
+            "OLLAMA_MODELS": str(store),
+            "OLLAMA_NO_CLOUD": "1",
+            "OLLAMA_CONTEXT_LENGTH": "2048",
+            "OLLAMA_NUM_PARALLEL": "1",
+            "OLLAMA_MAX_LOADED_MODELS": "1",
+        }
+    )
+    # The Windows installer may launch its own app. Give it a different
+    # loopback endpoint from the exact CLI child used for acceptance.
+    env["OLLAMA_HOST"] = new_endpoint()
+    digest = None
+    report["phases"] = []
+    specs = ASSETS[sys.platform][1:]
+    saved_env = dict(os.environ)
+    os.environ.clear()
+    os.environ.update(env)
+    try:
+        for release, action, spec in zip(
+            RELEASES, ("install", "update"), specs, strict=True
+        ):
+            size, sha = spec
+            stage = root / release
+            stage.mkdir()
+            runtime = RuntimeManager(
+                endpoint=new_endpoint(), application_id="native-install-upgrade"
+            )
+            plan = runtime.plan_installation(action=action)
+            phase = {"action": action, "requested_version": release}
+            report["phases"].append(phase)
+            asset = acquire(runtime, plan, root, release, cached_assets, size, sha)
+            phase["asset_sha256"] = sha
+            cli = apply_release(asset, install, stage, sha, env, phase)
+            previous_path = os.environ["PATH"]
+            os.environ["PATH"] = str(cli.parent) + os.pathsep + system_path
+            try:
+                result = runtime.resume_installation(
+                    plan,
+                    expected_executable=str(cli),
+                    release_version=release,
+                    user_step_completed=True,
+                    timeout=90,
+                )
+            finally:
+                os.environ["PATH"] = previous_path
+            phase["cli_status"] = result.status
+            phase["cli_failure"] = result.failure.code if result.failure else None
+            require(
+                result.status == "verified" and result.client_version == release,
+                "installed_cli_version_not_verified",
+            )
+            phase["cli_version"] = result.client_version
+            digest = sample(runtime, cli, env, stage, store, release, digest, benchmark)
+            phase["inference_and_store_digest"] = digest
+            if cached_assets is None:
+                asset.unlink()
+    finally:
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--allow-install-upgrade", action="store_true", required=True)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--cached-assets", type=Path)
+    parser.add_argument("--benchmark", action="store_true")
+    args = parser.parse_args()
+    require(
+        args.cached_assets is None or sys.platform == "darwin",
+        "cached_assets_macos_only",
+    )
+    report = {
+        "platform": sys.platform,
+        "architecture": platform.machine(),
+        "scope": {
+            "win32": "native_unattended_installer",
+            "darwin": "private_signed_app_bundle",
+            "linux": "private_native_archive_prefix",
+        }.get(sys.platform),
+        "interactive_gui_observed": False,
+        "result": "failed",
+    }
+    try:
+        run(args.root, args.cached_assets, args.benchmark, report)
+    except AcceptanceFailure as exc:
+        report["failure"] = str(exc)
+    except Exception as exc:
+        report["failure"] = getattr(exc, "code", None) or type(exc).__name__
+    else:
+        report["result"] = "passed"
+    print(json.dumps(report, indent=2))
+    return 0 if report["result"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
