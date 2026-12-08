@@ -266,16 +266,25 @@ def _distribution_error(code: str) -> RuntimeOperationError:
 def _official_asset(release_version: str, name: str, deadline: float, token: CancellationToken) -> tuple[int, str]:
     request = Request(
         _RELEASE_API + release_version,
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "modelito"},
+        headers={"Accept": "application/vnd.github+json", "Accept-Encoding": "identity",
+                 "User-Agent": "modelito"},
     )
     try:
         with urlopen(
             request, timeout=_remaining(deadline, token), cancellation=token,
-            follow_redirects=False, use_proxies=False,
+            follow_redirects=False, use_proxies=False, strict_ndjson=True,
         ) as response:
-            if response.status != 200:
+            if (
+                response.status != 200
+                or response.headers.get("Content-Encoding") not in (None, "identity")
+            ):
                 raise _distribution_error("release_metadata")
             body = response.read(_RELEASE_METADATA_LIMIT + 1)
+            # A bounded http.client read can return valid JSON even when
+            # declared bytes are missing. Strict transport also requires
+            # complete chunk framing; never authorise from a partial body.
+            if response.length not in (None, 0):
+                raise _distribution_error("release_metadata")
         _remaining(deadline, token)
         if len(body) > _RELEASE_METADATA_LIMIT:
             raise _distribution_error("release_metadata")
