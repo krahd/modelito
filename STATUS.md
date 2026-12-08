@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-07 17:14
+Last updated: 2026-12-07 21:35
 
 ## Project purpose
 
@@ -12,15 +12,19 @@ test fallbacks.
 
 ## Current state
 
-**Staging integrity candidate:** the explicit official distribution download
+**Official metadata framing candidate:** require strict complete HTTP framing
+and identity encoding for official release metadata before accepting its digest
+and size. Nine real loopback cases cover valid and malformed framing; full
+exact-head CI is pending. No new network acquisition or installer execution.
+
+**Staging integrity (#87, merged):** the explicit official distribution download
 re-reads its flushed staging file through the held descriptor under the same
 deadline, compares both transport and staged SHA-256 to official metadata,
 and checks observed publication identity, size and modification time. This
 rejects same-inode content changes during transfer without claiming protection
-against arbitrary same-user modification after verification. New offline
-rewrite/append and final-progress/sync cancellation regressions await exact-head CI. The cancellation checks prevent an unnecessary terminal read or sync after cancellation and retain cancellation precedence over digest checks. No installer execution,
-release or public pin changes. The previous #86 canonical main CI passed all
-eight applicable jobs.
+against arbitrary same-user modification after verification. The offline
+rewrite/append and final-progress/sync cancellation regressions passed exact-head CI. The cancellation checks prevent an unnecessary terminal read or sync after cancellation and retain cancellation precedence over digest checks. No installer execution,
+release or public pin changes. PR #87 merged at `6ba3d49d497dcca330dd92b2e86b12a820140f8e` with all eight applicable PR and main jobs passed. BatLLM #111 subsequently verified actual native Linux acquisition of the 1,648,243,083-byte official asset and exact SHA-256, then paired native desktop/research inference; all 20 PR and 18 main jobs passed. This does not establish native interactive installation or GUI acceptance.
 
 **Installer handoff security (#85, merged):** native local NTFS handles
 pin ancestors and the read-only-sharing file across exact digest and
@@ -776,4 +780,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-07 17:14
+Last updated: 2026-12-07 21:35

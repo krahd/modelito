@@ -304,11 +304,15 @@ def official_release(tmp_path, monkeypatch):
 
     class Response(io.BytesIO):
         status = 200
+        headers = {}
+        length = 0
 
     @contextmanager
     def peer(request, **kwargs):
         assert request.full_url == "https://api.github.com/repos/ollama/ollama/releases/tags/v0.40.18"
         assert kwargs["follow_redirects"] is False and kwargs["use_proxies"] is False
+        assert kwargs["strict_ndjson"] is True
+        assert request.get_header("Accept-encoding") == "identity"
         requests.append(request)
         with Response(json.dumps(metadata).encode()) as response:
             yield response
@@ -363,6 +367,71 @@ def test_distribution_rejects_unverified_evidence(manager, official_release, cha
         assert error.value.code in {"distribution_changed", "distribution_digest"}
     else:
         assert error.value.code == code
+
+
+@pytest.mark.parametrize("framing,valid", [
+    ("length", True), ("chunked", True), ("close", True),
+    ("short_length", False), ("missing_trailer", False),
+    ("bad_chunk_delimiter", False), ("duplicate_length", False),
+    ("ambiguous", False), ("encoded", False),
+])
+def test_official_metadata_requires_complete_http_framing(
+    manager, official_release, monkeypatch, framing, valid,
+):
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from modelito._http_deadline import urlopen
+    from modelito.runtime import RuntimeOperationError
+
+    asset, digest, metadata, _ = official_release
+    body = json.dumps(metadata).encode()
+    length = b"Content-Length: " + str(len(body)).encode() + b"\r\n"
+    chunk_header = b"Transfer-Encoding: chunked\r\n"
+    chunk = format(len(body), "x").encode() + b"\r\n" + body
+    headers, payload = {
+        "length": (length, body),
+        "close": (b"", body),
+        "short_length": (b"Content-Length: " + str(len(body) + 10).encode() + b"\r\n", body),
+        "chunked": (chunk_header, chunk + b"\r\n0\r\n\r\n"),
+        "missing_trailer": (chunk_header, chunk + b"\r\n0\r\n"),
+        "bad_chunk_delimiter": (chunk_header, chunk + b"xx0\r\n\r\n"),
+        "duplicate_length": (length + length, body),
+        "ambiguous": (length + chunk_header, chunk + b"\r\n0\r\n\r\n"),
+        "encoded": (length + b"Content-Encoding: gzip\r\n", body),
+    }[framing]
+    requests = []
+
+    class Peer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.close_connection = True
+            self.connection.sendall(
+                b"HTTP/1.1 200 OK\r\nConnection: close\r\n" + headers + b"\r\n" + payload
+            )
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Peer) as server:
+        server.timeout = 3
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        monkeypatch.setattr(installation, "urlopen", urlopen)
+        monkeypatch.setattr(installation, "_RELEASE_API", f"http://127.0.0.1:{server.server_port}/")
+        thread.start()
+        try:
+            kwargs = dict(artifact=asset, release_version="0.40.18", timeout=3)
+            if valid:
+                assert manager.validate_installation_distribution(manager.plan_installation(), **kwargs) == digest
+            else:
+                with pytest.raises(RuntimeOperationError) as error:
+                    manager.validate_installation_distribution(manager.plan_installation(), **kwargs)
+                assert error.value.code == "release_metadata"
+        finally:
+            thread.join(4)
+        assert not thread.is_alive()
+    assert requests == ["/0.40.18"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows path/descriptor timestamp representation")
