@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 16:53
+Last updated: 2026-12-08 19:00
 
 ## Project purpose
 
@@ -70,7 +70,7 @@ inference/store digest
 All seven ordinary PR jobs and all eight
 [main jobs](https://github.com/krahd/modelito/actions/runs/48121758097)
 passed at `7693be3a758a5643960905fa10a6bdb39074716b`.
-**Native Linux ARM64 full lifecycle candidate (#95):** the initial
+**Native Linux ARM64 full lifecycle (#95, merged):** the initial
 [exact-head native job](https://github.com/krahd/modelito/actions/runs/48134316994/job/147718562662)
 passed with 1,704,011,634 verified official bytes, 1,627 acquisition progress
 observations, actual cancellation after 1,048,576 bytes and partial cleanup.
@@ -79,9 +79,21 @@ legacy inference, separate reasoning on all four typed paths, preparation,
 resource observations, exact store digest, conservative stop, owned-child
 cleanup, stale-digest/running-delete refusal, unload and named manifest removal.
 Seven ordinary PR jobs passed at the initial 1.5.0-based candidate.
-Reconciled with newer 1.5.1 main and guarded Windows signature harness changes;
-repeat exact-head native and ordinary CI before merge. Server-side cancellation,
-reclaimed bytes, interactive GUI and system installation remain unverified.
+Reconciled with 1.5.1 main and guarded Windows signature harness changes.
+The [repeat native job](https://github.com/krahd/modelito/actions/runs/48147813658/job/147766464189)
+passed on the exact reconciled tree, including 53 pull progress events;
+seven ordinary PR jobs passed, then #95 merged at
+`5303faf4a0421e8b49ddd70e1e0e897140bf15cd` with identical tree
+`fd4a5c3d61d169e4b37638f62b898b3542128b78`. All eight
+[post-merge jobs](https://github.com/krahd/modelito/actions/runs/48148253132)
+passed. Server-side cancellation, reclaimed bytes, interactive GUI and
+system installation remain unverified.
+
+The install/upgrade acceptance harness now requires exact verified runtime,
+local single-model inventory/digest, private-store manifest and live owned child
+observations before and after inference (and after an optional benchmark).
+Offline drift regressions and ordinary CI are required; prior native runs
+do not prove the strengthened harness. No installer is run by this change.
 
 **Live OpenAI Responses:** one separately approved request to
 `gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
@@ -862,4 +874,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 16:53
+Last updated: 2026-12-08 19:00

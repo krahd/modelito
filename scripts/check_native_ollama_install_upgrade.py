@@ -299,6 +299,25 @@ def server(cli, endpoint, env, log):
                 process.wait(timeout=10)
 
 
+def verify_sample_identity(runtime, process, store, release, digest):
+    """Require fresh observations at the inference boundary, not a reservation."""
+    require(process.poll() is None, "installed_server_exited")
+    observed = runtime.inspect(timeout=3)
+    require(
+        observed.verified_runtime is True and observed.version == release,
+        "sample_server_identity_changed",
+    )
+    entries = runtime.list_models(timeout=15)
+    require(
+        len(entries) == 1 and entries[0].name == MODEL
+        and entries[0].digest == digest
+        and entries[0].remote_model is None and entries[0].remote_host is None,
+        "sample_model_identity_changed",
+    )
+    verify_serving_store_manifest(store, digest.removeprefix("sha256:"))
+    require(process.poll() is None, "installed_server_exited")
+
+
 def sample(runtime, cli, env, stage, store, release, previous, benchmark):
     deadline = time.monotonic() + 90
     with server(cli, runtime.endpoint, env, stage / "serve.log") as process:
@@ -331,7 +350,7 @@ def sample(runtime, cli, env, stage, store, release, previous, benchmark):
                 require(before == {MODEL: previous}, "upgraded_store_not_preserved")
                 digest = previous
             require(digest is not None, "model_digest_missing")
-            verify_serving_store_manifest(store, digest.removeprefix("sha256:"))
+            verify_sample_identity(runtime, process, store, release, digest)
             answer = Client(
                 "ollama", host=runtime.endpoint, model=MODEL, timeout=90
             ).chat(
@@ -343,6 +362,7 @@ def sample(runtime, cli, env, stage, store, release, previous, benchmark):
                 answer.status == "completed" and bool(answer.text.strip()),
                 "native_inference_failed",
             )
+            verify_sample_identity(runtime, process, store, release, digest)
             if benchmark:
                 from modelito.local_benchmark import run_benchmark
 
@@ -369,6 +389,7 @@ def sample(runtime, cli, env, stage, store, release, previous, benchmark):
                     is not None,
                     "benchmark_answer_samples_missing",
                 )
+                verify_sample_identity(runtime, process, store, release, digest)
                 with (stage / "benchmark.json").open("x", encoding="utf-8") as handle:
                     json.dump(report, handle, indent=2)
         return digest
@@ -476,6 +497,7 @@ def run(root, cached_assets, benchmark, report, expected_hosted_arch=None):
             phase["cli_version"] = result.client_version
             digest = sample(runtime, cli, env, stage, store, release, digest, benchmark)
             phase["inference_and_store_digest"] = digest
+            phase["pre_and_post_inference_identity_observed"] = True
             if cached_assets is None:
                 asset.unlink()
     finally:

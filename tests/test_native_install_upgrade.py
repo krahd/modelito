@@ -1,5 +1,6 @@
 """Offline acceptance-harness gates; no downloads, installers or providers."""
 
+from contextlib import nullcontext
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -222,3 +223,74 @@ def test_linux_unknown_architecture_never_defaults_to_amd64(monkeypatch):
     fake_host(monkeypatch, "linux", "riscv64", {})
     with pytest.raises(native.AcceptanceFailure, match="unsupported_linux_architecture"):
         native.platform_assets()
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "before_version", "after_version", "after_unverified",
+    "before_remote", "after_remote", "after_digest", "after_missing",
+    "after_duplicate", "after_manifest", "after_child_exit",
+])
+def test_upgrade_sample_requires_identity_on_both_sides_of_inference(monkeypatch, tmp_path, case):
+    digest = "sha256:" + "a" * 64
+    release = "0.40.19"
+    entry = SimpleNamespace(name=native.MODEL, digest=digest,
+                            remote_model=None, remote_host=None)
+    observation = SimpleNamespace(version=release, verified_runtime=True)
+    runtime, process, client = Mock(), Mock(), Mock()
+    runtime.endpoint = "http://127.0.0.1:12345"
+    process.poll.return_value = None
+    runtime.inspect.return_value = observation
+    runtime.list_models.return_value = (entry,)
+    client.chat.return_value = SimpleNamespace(status="completed", text="OK")
+    monkeypatch.setattr(native, "server", lambda *args: nullcontext(process))
+    monkeypatch.setattr(native, "_direct_origin", lambda endpoint: nullcontext())
+    monkeypatch.setattr(native, "Client", lambda *args, **kwargs: client)
+    manifest = Mock()
+    monkeypatch.setattr(native, "verify_serving_store_manifest", manifest)
+
+    if case == "before_version":
+        runtime.inspect.side_effect = [
+            observation, SimpleNamespace(version="0.40.18", verified_runtime=True),
+        ]
+    if case == "before_remote":
+        runtime.list_models.side_effect = [
+            (entry,), (SimpleNamespace(name=native.MODEL, digest=digest,
+                                      remote_model="alias", remote_host=None),),
+        ]
+
+    def infer(*args, **kwargs):
+        if case == "after_version":
+            runtime.inspect.return_value = SimpleNamespace(version="0.40.18", verified_runtime=True)
+        if case == "after_unverified":
+            runtime.inspect.return_value = SimpleNamespace(version=release, verified_runtime=None)
+        if case == "after_remote":
+            runtime.list_models.return_value = (
+                SimpleNamespace(name=native.MODEL, digest=digest,
+                                remote_model=None, remote_host="remote.invalid"),
+            )
+        if case == "after_digest":
+            runtime.list_models.return_value = (
+                SimpleNamespace(name=native.MODEL, digest="b" * 64,
+                                remote_model=None, remote_host=None),
+            )
+        if case == "after_missing":
+            runtime.list_models.return_value = ()
+        if case == "after_duplicate":
+            runtime.list_models.return_value = (entry, entry)
+        if case == "after_manifest":
+            manifest.side_effect = native.AcceptanceFailure("manifest_changed")
+        if case == "after_child_exit":
+            process.poll.return_value = 1
+        return client.chat.return_value
+
+    client.chat.side_effect = infer
+    if case == "valid":
+        assert native.sample(runtime, tmp_path / "ollama", {}, tmp_path,
+                             tmp_path, release, digest, False) == digest
+        assert manifest.call_count == 2
+        manifest.assert_called_with(tmp_path, "a" * 64)
+    else:
+        with pytest.raises(native.AcceptanceFailure):
+            native.sample(runtime, tmp_path / "ollama", {}, tmp_path,
+                          tmp_path, release, digest, False)
+    assert client.chat.call_count == (0 if case.startswith("before_") else 1)
