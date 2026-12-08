@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 13:26
+Last updated: 2026-12-08 15:43
 
 ## Project purpose
 
@@ -55,11 +55,20 @@ PR jobs and all eight [post-merge jobs](https://github.com/krahd/modelito/action
 passed at `03a9ca0e63a7aeacb1f06495aac2d29253d26b82`. This did not
 execute the installer.
 
-**Native Linux ARM64 install/upgrade candidate:** select the native
-`ubuntu-24.04-arm` hosted runner and pin both independently observed official
-ARM64 assets. Use the existing private-prefix installation, exact-version
-resume, typed inference and same-store upgrade harness; no system installation,
-interactive GUI or user device. Exact-head native and ordinary CI required.
+**Native Linux ARM64 install/upgrade (#94, merged):** native aarch64
+[private install/upgrade](https://github.com/krahd/modelito/actions/runs/48106565400/job/147619827808)
+passed using 1,704,011,634 / 1,705,316,386 verified official bytes,
+1627 / 1628 progress events, exact CLI 0.40.18 / 0.40.19 and identical
+inference/store digest
+`7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435`.
+All seven ordinary PR jobs and all eight
+[main jobs](https://github.com/krahd/modelito/actions/runs/48121758097)
+passed at `7693be3a758a5643960905fa10a6bdb39074716b`.
+A follow-up candidate extends the existing full Linux native harness to an
+explicit aarch64 runner: actual acquisition cancellation, managed lifecycle,
+model pull, typed/legacy inference, resource observations and verified
+unload/removal in a disposable private store. Exact-head native and ordinary
+CI remain required. No system installation, interactive GUI or user device.
 
 **Live OpenAI Responses:** one separately approved request to
 `gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
@@ -840,4 +849,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 13:26
+Last updated: 2026-12-08 15:43

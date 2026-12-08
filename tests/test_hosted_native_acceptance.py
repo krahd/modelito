@@ -295,6 +295,32 @@ def test_windows_explicit_architecture_gate(system, machine, selected, valid):
             hosted.hosted_native_scope(system, machine, None, selected)
 
 
+@pytest.mark.parametrize("machine,selected,scope", [
+    ("x86_64", "x86_64", "hosted_linux_isolated_native_ollama"),
+    ("aarch64", "aarch64", "hosted_linux_arm64_isolated_native_ollama"),
+])
+def test_linux_explicit_architecture_gate(machine, selected, scope):
+    assert hosted.hosted_native_scope("linux", machine, None, None, selected) == scope
+
+
+@pytest.mark.parametrize("system,machine,mac,windows,linux", [
+    ("linux", "aarch64", None, None, None),
+    ("linux", "aarch64", None, None, "x86_64"),
+    ("linux", "x86_64", None, None, "aarch64"),
+    ("linux", "arm64", None, None, "arm64"),
+    ("linux", "aarch64", "arm64", None, "aarch64"),
+    ("linux", "aarch64", None, "AMD64", "aarch64"),
+    ("darwin", "arm64", "arm64", None, "aarch64"),
+    ("win32", "AMD64", None, "AMD64", "x86_64"),
+    ("linux", "x86_64", None, None, ""),
+])
+def test_linux_architecture_gate_rejects_mixed_or_unselected_scope(
+    system, machine, mac, windows, linux,
+):
+    with pytest.raises(hosted.AcceptanceFailure, match="explicit_standard_hosted_architecture_mismatch"):
+        hosted.hosted_native_scope(system, machine, mac, windows, linux)
+
+
 @pytest.mark.parametrize("bad", ["../outside", "/absolute", "C:/outside", "a\\b",
                                   "CON", "file:stream", "a/../b", "file."])
 def test_windows_zip_rejects_unsafe_names(tmp_path, bad):

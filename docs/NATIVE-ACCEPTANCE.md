@@ -83,7 +83,15 @@ do not run it; the dedicated same-repository test branch or an affirmative
 manual input selects it. The repository must remain public so the standard
 runner is free; there are no paid services, credentials, or artifact uploads.
 
-It uses the exact official v0.40.18 amd64 release archive, published SHA-256,
+It uses the exact official v0.40.18 amd64 release archive (default), or the
+ARM64 archive on the separately selected standard hosted ARM64 candidate
+branch. Both shell and Python architecture must agree with the selected
+runner before acquisition; the ARM64 candidate uses the #94-verified
+1,704,011,634-byte asset with SHA-256
+`63f01dae3b65641866991e75e2aecb7aed8a4041f4c2c3c7d92862c5a47ebed6`.
+ARM64 full lifecycle/download/removal acceptance requires its own native job;
+the earlier ARM64 install/upgrade result alone does not establish it.
+The harness uses the published SHA-256,
 and the official qwen3:0.6b tag (manifest digest prefix 7df6b6e09427).
 The staged file is verified using the installation facade before extracting
 into a fresh private directory, without sudo or installer scripts. The
@@ -123,7 +131,7 @@ workflow reuses the existing native harness on standard public
 architecture explicitly (Intel by default); the dedicated arm64 branch
 selects Apple Silicon. Both shell architecture and native Python architecture
 must match the selected runner; mismatch fails before staging or execution.
-Linux remains x86_64-only with no macOS selection. It uses the exact official v0.40.18
+Linux uses a separate workflow and never accepts a macOS selection. It uses the exact official v0.40.18
 [DMG](https://github.com/ollama/ollama/releases/expanded_assets/v0.40.18),
 whose pinned SHA-256 is
 `78880366c6ecc18891bf32eb6dd7d132938aaf55fa8bc9007503701ad6d7d1ed`.
