@@ -476,8 +476,10 @@ def install_windows_zip(artifact, install, report):
             and _runtime_installation._ordinary_file(artifact.lstat())
             and artifact.stat().st_size == size, "windows_archive_path_or_size")
     with artifact.open("rb") as source:
-        observed = hashlib.file_digest(source, "sha256").hexdigest()
-        require(observed == digest, "pinned_release_digest_changed")
+        observed = hashlib.sha256()
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            observed.update(block)
+        require(observed.hexdigest() == digest, "pinned_release_digest_changed")
         source.seek(0)
         with zipfile.ZipFile(source) as archive:
             members = windows_zip_members(archive)
