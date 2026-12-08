@@ -54,6 +54,11 @@ ASSETS = {
             "8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f",
         ),
     ),
+    "linux-arm64": (
+        "ollama-linux-arm64.tar.zst",
+        (1704011634, "63f01dae3b65641866991e75e2aecb7aed8a4041f4c2c3c7d92862c5a47ebed6"),
+        (1705316386, "29e1dd8826628d73c49655b497c70cb3f3c40f7d0d43ca8f8a150a4e6e4dbc72"),
+    ),
     "win32": (
         "OllamaSetup.exe",
         (
@@ -66,6 +71,15 @@ ASSETS = {
         ),
     ),
 }
+
+
+def platform_assets():
+    """Select pinned native assets; never substitute x86_64 on Linux ARM64."""
+    if sys.platform == "linux":
+        architecture = platform.machine()
+        require(architecture in ("x86_64", "aarch64"), "unsupported_linux_architecture")
+        return ASSETS["linux-arm64" if architecture == "aarch64" else "linux"]
+    return ASSETS[sys.platform]
 
 
 def verify_host(root: Path, expected_hosted_arch: str | None) -> None:
@@ -91,7 +105,7 @@ def verify_host(root: Path, expected_hosted_arch: str | None) -> None:
         and root.parent == Path(env["RUNNER_TEMP"]).resolve()
         and expected_hosted_arch == machine
         and (system, machine)
-        in (("linux", "x86_64"), ("darwin", "arm64"),
+        in (("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64"),
             ("darwin", "x86_64"), ("win32", "AMD64")),
         "standard_disposable_hosted_runner_required",
     )
@@ -187,7 +201,7 @@ def acquire_fresh(runtime, plan, asset, release, size, digest, phase, *, exercis
 
 
 def acquire(runtime, plan, root, release, cached_assets, size, digest, phase):
-    asset_name = ASSETS[sys.platform][0]
+    asset_name = platform_assets()[0]
     if cached_assets is not None:
         asset = cached_assets / release / asset_name
         observed = runtime.validate_installation_distribution(
@@ -421,7 +435,7 @@ def run(root, cached_assets, benchmark, report, expected_hosted_arch=None):
     env["OLLAMA_HOST"] = new_endpoint()
     digest = None
     report["phases"] = []
-    specs = ASSETS[sys.platform][1:]
+    specs = platform_assets()[1:]
     saved_env = dict(os.environ)
     os.environ.clear()
     os.environ.update(env)
@@ -475,7 +489,7 @@ def main() -> int:
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--cached-assets", type=Path)
     parser.add_argument("--benchmark", action="store_true")
-    parser.add_argument("--expected-hosted-architecture", choices=("x86_64", "arm64", "AMD64"))
+    parser.add_argument("--expected-hosted-architecture", choices=("x86_64", "aarch64", "arm64", "AMD64"))
     args = parser.parse_args()
     require(
         args.cached_assets is None or sys.platform == "darwin",
