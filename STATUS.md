@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 00:06
+Last updated: 2026-12-08 00:13
 
 ## Project purpose
 
@@ -17,9 +17,10 @@ Ollama 0.40.18 and 0.40.19 passed private Apple Silicon installation, app and
 CLI signature checks, Gatekeeper assessment, exact installed CLI and server
 version checks, and typed inference. The same `qwen3:0.6b` digest remained
 present after the upgrade. The native Linux x86_64 private-prefix job passed.
-The matrix also runs a signed unattended Windows installer only on a
-disposable hosted runner. The hosted macOS job also passed; the Windows result is pending.
-User-interactive installation remains open. An inherited-descriptor mount
+The [hosted native matrix](https://github.com/krahd/modelito/actions/runs/47975818355)
+passed on macOS arm64, Linux x86_64 and Windows x64. Windows ran the signed
+unattended installer for both releases and observed the exact installed CLI
+and preserved digest. User-interactive installation remains open. An inherited-descriptor mount
 experiment with a synthetic image failed with `Bad file descriptor` on
 macOS. Production macOS automatic handoff still fails closed.
 
@@ -398,6 +399,12 @@ Local runtime policy, benchmark usage, capability caveats, and upstream sources
 are documented in `docs/LOCAL-RUNTIMES.md`.
 
 ## Current validation
+
+The 1.5.0 release candidate passed the local Mac offline suite with
+**1,771 passed and 72 skipped**, Ruff, mypy, and an isolated wheel test
+comparing all 57 installed Python sources. The sdist and wheel passed twine.
+The lifecycle fixtures now use a truly unbound endpoint and an assigned
+alternate loopback address to model macOS connection refusal accurately.
 
 The 5 December audit at `aea074dbefefaaa9d16ede78f03715b067ab265e`
 passed **1,470 tests, 63 skipped**, on Linux/Python 3.12.16. Paired BatLLM
@@ -798,4 +805,4 @@ Priority: complete the remaining native installation and hosted-provider accepta
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 00:06
+Last updated: 2026-12-08 00:13

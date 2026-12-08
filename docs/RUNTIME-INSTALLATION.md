@@ -237,8 +237,9 @@ installed CLI version, serves with the installed binary, and verifies the
 same named model and digest after the upgrade. The hosted Windows test runs
 the Authenticode-verified native unattended installer. The Linux and macOS
 tests use private prefixes with the native archive or signed app bundle.
-Interactive installation and clean-machine GUI onboarding require separate
-acceptance.
+The [hosted matrix](https://github.com/krahd/modelito/actions/runs/47975818355)
+passed on Linux x86_64, macOS arm64 and Windows x64. Interactive installation
+and clean-machine GUI onboarding still require separate acceptance.
 
 On an Apple M1 Max, both private app installs passed signature, Gatekeeper,
 exact CLI/server version and typed inference checks. The pre-existing
