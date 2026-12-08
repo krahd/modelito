@@ -1,0 +1,144 @@
+"""Offline acceptance-harness gates; no downloads, installers or providers."""
+
+import hashlib
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from modelito.runtime import RuntimeOperationError
+
+spec = importlib.util.spec_from_file_location(
+    "native_install_upgrade",
+    Path(__file__).parents[1] / "scripts/check_native_ollama_install_upgrade.py",
+)
+native = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(native)
+
+
+def fake_host(monkeypatch, system, machine, env):
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform=system))
+    monkeypatch.setattr(native, "platform", SimpleNamespace(machine=lambda: machine))
+    monkeypatch.setattr(native, "os", SimpleNamespace(environ=env))
+
+
+@pytest.mark.parametrize("system,machine", [
+    ("darwin", "x86_64"), ("darwin", "arm64"),
+    ("linux", "x86_64"), ("win32", "AMD64"),
+])
+def test_hosted_gate_requires_exact_native_architecture(monkeypatch, tmp_path, system, machine):
+    root = tmp_path.resolve() / "test"
+    env = {"GITHUB_ACTIONS": "true", "MODELITO_INSTALL_RUNNER": "github-hosted",
+           "GITHUB_REPOSITORY": "krahd/modelito", "RUNNER_TEMP": str(root.parent)}
+    fake_host(monkeypatch, system, machine, env)
+    native.verify_host(root, machine)
+    for wrong in (None, "not-native"):
+        with pytest.raises(native.AcceptanceFailure, match="standard_disposable_hosted_runner_required"):
+            native.verify_host(root, wrong)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("GITHUB_ACTIONS", "false"), ("MODELITO_INSTALL_RUNNER", "self-hosted"),
+    ("GITHUB_REPOSITORY", "other/modelito"), ("RUNNER_TEMP", None),
+    ("RUNNER_TEMP", "other"),
+])
+def test_intel_hosted_gate_never_falls_through_to_local_mac(monkeypatch, tmp_path, key, value):
+    root = tmp_path.resolve() / "test"
+    env = {"GITHUB_ACTIONS": "true", "MODELITO_INSTALL_RUNNER": "github-hosted",
+           "GITHUB_REPOSITORY": "krahd/modelito", "RUNNER_TEMP": str(root.parent)}
+    if value is None:
+        del env[key]
+    else:
+        env[key] = value
+    fake_host(monkeypatch, "darwin", "x86_64", env)
+    with pytest.raises(native.AcceptanceFailure, match="standard_disposable_hosted_runner_required"):
+        native.verify_host(root, "x86_64")
+
+
+def test_hosted_gate_rejects_extra_scope_before_directory_creation(monkeypatch, tmp_path):
+    root = tmp_path.resolve() / "test"
+    env = {"GITHUB_ACTIONS": "true", "MODELITO_INSTALL_RUNNER": "github-hosted",
+           "GITHUB_REPOSITORY": "krahd/modelito", "RUNNER_TEMP": str(root.parent)}
+    fake_host(monkeypatch, "darwin", "x86_64", env)
+    for cached, benchmark in ((tmp_path, False), (None, True)):
+        with pytest.raises(native.AcceptanceFailure, match="hosted_acceptance_scope_changed"):
+            native.run(root, cached, benchmark, {}, "x86_64")
+        assert not root.exists()
+
+
+def test_explicit_local_mac_route_is_not_hosted_evidence(monkeypatch, tmp_path):
+    fake_host(monkeypatch, "darwin", "arm64", {})
+    native.verify_host(tmp_path.resolve() / "private", None)
+    with pytest.raises(native.AcceptanceFailure):
+        native.verify_host(tmp_path.resolve() / "private", "arm64")
+
+
+@pytest.mark.parametrize("case", ["valid", "digest", "progress", "incomplete",
+                                  "leftover", "revalidate", "size", "error"])
+def test_fresh_acquisition_requires_public_verified_transfer(monkeypatch, tmp_path, case):
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="darwin"))
+    content = b"synthetic distribution"
+    digest = hashlib.sha256(content).hexdigest()
+    size = len(content)
+    runtime, plan, phase = Mock(), object(), {}
+    expected = tmp_path / "official-0.40.18" / "Ollama.dmg"
+
+    def download(selected, **kwargs):
+        assert selected is plan
+        assert kwargs["destination"] == expected
+        assert kwargs["release_version"] == "0.40.18"
+        assert kwargs["confirmed"] is True
+        assert kwargs["max_bytes"] == size
+        assert kwargs["timeout"] == 900
+        progress = kwargs["on_progress"]
+        progress(0, size)
+        if case == "error":
+            raise RuntimeOperationError("test refusal", code="distribution_transfer")
+        progress(1, size)
+        if case == "progress":
+            progress(1, size)
+        if case != "incomplete":
+            progress(size, size)
+        expected.write_bytes(content if case != "size" else b"x")
+        if case == "leftover":
+            expected.with_suffix(".partial").write_bytes(b"partial")
+        return "0" * 64 if case == "digest" else digest
+
+    runtime.download_installation_distribution.side_effect = download
+    runtime.validate_installation_distribution.return_value = (
+        "0" * 64 if case == "revalidate" else digest
+    )
+    if case == "valid":
+        assert native.acquire(runtime, plan, tmp_path, "0.40.18", None,
+                              size, digest, phase) == expected
+        assert phase == {"acquisition": "public_download_and_revalidation",
+                         "distribution_progress_events": 3,
+                         "distribution_bytes": size}
+        runtime.validate_installation_distribution.assert_called_once_with(
+            plan, artifact=expected, release_version="0.40.18", timeout=300)
+    else:
+        with pytest.raises((native.AcceptanceFailure, RuntimeOperationError)):
+            native.acquire(runtime, plan, tmp_path, "0.40.18", None,
+                           size, digest, phase)
+        if case not in {"size", "revalidate"}:
+            runtime.validate_installation_distribution.assert_not_called()
+    runtime.download_installation_distribution.assert_called_once()
+
+
+def test_cached_asset_revalidated_without_download(monkeypatch, tmp_path):
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="darwin"))
+    asset = tmp_path / "0.40.18" / "Ollama.dmg"
+    asset.parent.mkdir()
+    asset.write_bytes(b"fixture")
+    digest = hashlib.sha256(b"fixture").hexdigest()
+    runtime = Mock()
+    runtime.validate_installation_distribution.return_value = digest
+    plan, phase = object(), {}
+    assert native.acquire(runtime, plan, tmp_path, "0.40.18", tmp_path,
+                          7, digest, phase) == asset
+    assert phase == {"acquisition": "explicit_cached_asset"}
+    runtime.download_installation_distribution.assert_not_called()
+    runtime.validate_installation_distribution.assert_called_once_with(
+        plan, artifact=asset, release_version="0.40.18", timeout=180)

@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/native-install-upgrade.yml'
       - 'scripts/check_native_ollama_install_upgrade.py'
+      - 'tests/test_native_install_upgrade.py'
   workflow_dispatch:
     inputs:
       allow_install_upgrade:
@@ -18,11 +19,11 @@ permissions:
 
 jobs:
   install-upgrade:
-    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_install_upgrade) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/native-install-upgrade-20261207')) }}
+    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_install_upgrade) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/native-install-upgrade-20261207' || github.head_ref == 'test/native-intel-install-upgrade-20261208'))) }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        include: ${{ fromJSON(github.event_name == 'pull_request' && github.head_ref == 'test/native-intel-install-upgrade-20261208' && '[{"os":"macos-15-intel","arch":"x86_64"}]' || '[{"os":"ubuntu-24.04","arch":"x86_64"},{"os":"macos-15","arch":"arm64"},{"os":"macos-15-intel","arch":"x86_64"},{"os":"windows-2025","arch":"AMD64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -49,8 +50,18 @@ jobs:
       - name: Install, upgrade, and verify the same model store
         env:
           MODELITO_INSTALL_RUNNER: ${{ runner.environment }}
+          MODELITO_INSTALL_ARCH: ${{ matrix.arch }}
         shell: bash
         run: |
+          set -euo pipefail
           test "$MODELITO_INSTALL_RUNNER" = github-hosted
+          temp="$RUNNER_TEMP"
+          if test "$RUNNER_OS" != Windows; then
+            test "$(uname -m)" = "$MODELITO_INSTALL_ARCH"
+            temp="$(cd "$RUNNER_TEMP" && pwd -P)"
+          else
+            test "$PROCESSOR_ARCHITECTURE" = "$MODELITO_INSTALL_ARCH"
+          fi
           "$MODELITO_WHEEL_PYTHON" -I scripts/check_native_ollama_install_upgrade.py \
-            --allow-install-upgrade --root "$RUNNER_TEMP/modelito-install-upgrade"
+            --allow-install-upgrade --expected-hosted-architecture "$MODELITO_INSTALL_ARCH" \
+            --root "$temp/modelito-install-upgrade"
