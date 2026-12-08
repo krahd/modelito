@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 20:20
+Last updated: 2026-12-08 20:29
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-The 1.5.2 release candidate exposes recognised OpenAI Responses error codes alongside HTTP status. This distinguishes a temporary rate limit, exhausted credits and spending limits while excluding provider message text. Exact model identity failures have a distinct exception. Zero self-hosted runners were registered. The local release integration passed on Apple Silicon against the existing Ollama 0.40.16 service using `python -I scripts/check_native_ollama.py --endpoint http://127.0.0.1:11434 --model smollm2:latest --allow-inference --check-legacy`. It exercised typed and legacy inference without installation, downloads or updates.
+**Modelito 1.5.2 is published.** The Responses adapter exposes recognised OpenAI Responses error codes alongside HTTP status. This distinguishes a temporary rate limit, exhausted credits and spending limits while excluding provider message text. Exact model identity failures have a distinct exception. The wheel and sdist match the published SHA-256 digests and PyPI provenance records. The verified wheel digest is `376b5482c7a472f7743773d4d38384af6c1cbdff4732d4055ec21398c295bd09`. Its 58 installed sources and timeout catalogue match tag `v1.5.2` at `814c6ff439f6d040be4119905959f4dc8b8b0c46`. All eight merged-main checks passed. [PyPI](https://pypi.org/project/modelito/1.5.2/) · [Publishing job](https://github.com/krahd/modelito/actions/runs/48186470948/job/147903678861)
+
+Zero self-hosted runners were registered. The candidate and public wheel passed the local release integration on Apple Silicon against the existing Ollama 0.40.16 service using `python -I scripts/check_native_ollama.py --endpoint http://127.0.0.1:11434 --model smollm2:latest --allow-inference --check-legacy`. It exercised typed and legacy inference without installation, downloads or updates.
 
 **Modelito 1.5.1 is published.** Tag `v1.5.1` points to `ecc2f07f9041e6b12cb23b165bfa7ff46e55101d`. All eight merged-main checks passed. The public sdist and wheel matched PyPI’s SHA-256 values, passed twine and contained the exact tracked timeout catalogue. The wheel SHA-256 is `40142f6463ddf93d50f84cc0b8cd997b3e75dde6ca12a9f40e47b901e5fd2ac4`. A fresh uncached index installation passed dependency checks and matched all 57 package sources. The 1.5.0 public wheel omitted the catalogue, causing its timeout estimator to use the built-in fallback. [PyPI](https://pypi.org/project/modelito/1.5.1/) · [Trusted publishing](https://github.com/krahd/modelito/actions/runs/48142137520)
 
@@ -97,11 +99,12 @@ observations before and after inference (and after an optional benchmark).
 Offline drift regressions and ordinary CI are required; prior native runs
 do not prove the strengthened harness. No installer is run by this change.
 
-**Live OpenAI Responses:** one separately approved request to
+**Live OpenAI Responses:** the BatLLM macOS desktop used Modelito 1.5.1 and the exact `gpt-4o-mini-2024-07-18` ID for one confirmed live request. The returned `M` moved the bot. The 1.5.2 public wheel passed a native desktop quota-error fixture. [BatLLM verification](https://github.com/krahd/BatLLM/pull/121)
+
+The earlier standalone probe sent one separately approved request to
 `gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
 OpenAI transport returned `ModelitoProviderError`. The content-free report
-does not distinguish HTTP status. Live acceptance remains open and the
-request was not retried. A focused source candidate now records only an
+does not distinguish HTTP status. That standalone probe did not establish a completed answer. A focused source candidate now records only an
 observed numeric HTTP status in the content-free failure report, with offline
 transport/runner regressions; #91 merged at `e5c1610f7d6055c8fae7299a05ae2d89a4ffa94d` and all eight post-merge checks passed. No status is
 inferred for the earlier attempt, and no additional paid call is authorised.
@@ -319,8 +322,7 @@ fork is deferred until local integration and the public contract are stable.
 
 Published baseline and established surfaces:
 
-- The latest public Modelito release is `1.5.0`. Existing BatLLM installations
-  still declare `1.4.9`.
+- The latest public Modelito release is `1.5.2`. BatLLM records its application dependency separately.
 - Python 3.10–3.12; MIT licence; hosted SDK dependencies remain optional.
 - Legacy providers include OpenAI, Anthropic/Claude, Gemini and Grok; local
   providers include Ollama, BaseRT, vllm-mlx, oMLX and generic compatible HTTP.
@@ -876,4 +878,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 20:20
+Last updated: 2026-12-08 20:29
