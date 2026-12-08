@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 09:54
+Last updated: 2026-12-08 13:26
 
 ## Project purpose
 
@@ -46,13 +46,20 @@ Post-merge CI remains to verify. The earlier three-platform upgrade evidence
 uses the preceding acquisition harness; interactive installation and automatic
 macOS handoff remain unverified.
 
-**Windows public acquisition candidate:** reuses the same public acquisition
-harness with explicit consent/ceiling refusal, real partial-transfer cancellation
-and cleanup, full monotonic progress, exact pinned official 0.40.18 installer
-digest/size, no-overwrite and independent revalidation. The existing native
-guarded Authenticode and benign process-identity probes remain; no installer
-execution is authorised by this candidate. Exact-head native and ordinary
-CI are required.
+**Windows public acquisition (#93, merged):** the
+[native Windows job](https://github.com/krahd/modelito/actions/runs/48065085321/job/147472910624)
+verified 1,953,587,080 official bytes, 1,865 progress events, real
+cancellation after 1,048,576 bytes and empty partial staging, consent/ceiling/
+overwrite refusal, exact pinned SHA-256 and Authenticode. Seven ordinary
+PR jobs and all eight [post-merge jobs](https://github.com/krahd/modelito/actions/runs/48065678085)
+passed at `03a9ca0e63a7aeacb1f06495aac2d29253d26b82`. This did not
+execute the installer.
+
+**Native Linux ARM64 install/upgrade candidate:** select the native
+`ubuntu-24.04-arm` hosted runner and pin both independently observed official
+ARM64 assets. Use the existing private-prefix installation, exact-version
+resume, typed inference and same-store upgrade harness; no system installation,
+interactive GUI or user device. Exact-head native and ordinary CI required.
 
 **Live OpenAI Responses:** one separately approved request to
 `gpt-4.1-mini-2025-04-14` with 32 maximum output tokens was attempted. The
@@ -833,4 +840,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 09:54
+Last updated: 2026-12-08 13:26

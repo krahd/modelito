@@ -26,7 +26,7 @@ def fake_host(monkeypatch, system, machine, env):
 
 @pytest.mark.parametrize("system,machine", [
     ("darwin", "x86_64"), ("darwin", "arm64"),
-    ("linux", "x86_64"), ("win32", "AMD64"),
+    ("linux", "x86_64"), ("linux", "aarch64"), ("win32", "AMD64"),
 ])
 def test_hosted_gate_requires_exact_native_architecture(monkeypatch, tmp_path, system, machine):
     root = tmp_path.resolve() / "test"
@@ -203,3 +203,22 @@ def test_explicit_acquisition_refusal_probes(tmp_path, case):
             native.acquire_fresh(runtime, plan, target, "0.40.18", size,
                                  digest, phase, exercise_refusals=True)
         runtime.validate_installation_distribution.assert_not_called()
+
+@pytest.mark.parametrize("architecture,name", [
+    ("x86_64", "ollama-linux-amd64.tar.zst"),
+    ("aarch64", "ollama-linux-arm64.tar.zst"),
+])
+def test_linux_assets_are_exact_native_architecture(monkeypatch, architecture, name):
+    fake_host(monkeypatch, "linux", architecture, {})
+    asset, first, second = native.platform_assets()
+    assert asset == name
+    assert first != second
+    if architecture == "aarch64":
+        assert first == (1704011634, "63f01dae3b65641866991e75e2aecb7aed8a4041f4c2c3c7d92862c5a47ebed6")
+        assert second == (1705316386, "29e1dd8826628d73c49655b497c70cb3f3c40f7d0d43ca8f8a150a4e6e4dbc72")
+
+
+def test_linux_unknown_architecture_never_defaults_to_amd64(monkeypatch):
+    fake_host(monkeypatch, "linux", "riscv64", {})
+    with pytest.raises(native.AcceptanceFailure, match="unsupported_linux_architecture"):
+        native.platform_assets()

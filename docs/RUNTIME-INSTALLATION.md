@@ -269,3 +269,18 @@ full transfer, overwrite refusal, and independent digest revalidation before
 the existing guarded Authenticode check. The benign process-identity probe
 remains separate. The official installer is never executed, and this does
 not establish an interactive Windows installation or update.
+
+### Native Linux ARM64 candidate
+
+The public distribution selector also supports Linux ARM64. The native
+install/upgrade harness now explicitly distinguishes Linux `aarch64` from
+`x86_64` and refuses other Linux architectures before acquisition. Its
+branch-scoped public hosted job selects `ubuntu-24.04-arm` only. The
+[0.40.18](https://api.github.com/repos/ollama/ollama/releases/tags/v0.40.18)
+and [0.40.19](https://api.github.com/repos/ollama/ollama/releases/tags/v0.40.19)
+official metadata independently pin `ollama-linux-arm64.tar.zst` for each
+release (1,704,011,634 and 1,705,316,386 bytes respectively). The same
+public acquisition and independent revalidation, private prefix,
+exact-version resume, native inference and model-store continuity checks
+apply. No system installer, root access, or clean-machine GUI acceptance is
+claimed. Exact-head native and ordinary CI results are required.

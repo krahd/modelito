@@ -19,11 +19,11 @@ permissions:
 
 jobs:
   install-upgrade:
-    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_install_upgrade) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/native-install-upgrade-20261207' || github.head_ref == 'test/native-intel-install-upgrade-20261208'))) }}
+    if: ${{ github.repository == 'krahd/modelito' && github.event.repository.private == false && ((github.event_name == 'workflow_dispatch' && inputs.allow_install_upgrade) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/native-install-upgrade-20261207' || github.head_ref == 'test/native-intel-install-upgrade-20261208' || github.head_ref == 'test/native-linux-arm64-install-upgrade-20261208'))) }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && github.head_ref == 'test/native-intel-install-upgrade-20261208' && '[{"os":"macos-15-intel","arch":"x86_64"}]' || '[{"os":"ubuntu-24.04","arch":"x86_64"},{"os":"macos-15","arch":"arm64"},{"os":"macos-15-intel","arch":"x86_64"},{"os":"windows-2025","arch":"AMD64"}]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && github.head_ref == 'test/native-intel-install-upgrade-20261208' && '[{"os":"macos-15-intel","arch":"x86_64"}]' || github.event_name == 'pull_request' && github.head_ref == 'test/native-linux-arm64-install-upgrade-20261208' && '[{"os":"ubuntu-24.04-arm","arch":"aarch64"}]' || '[{"os":"ubuntu-24.04","arch":"x86_64"},{"os":"macos-15","arch":"arm64"},{"os":"macos-15-intel","arch":"x86_64"},{"os":"windows-2025","arch":"AMD64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
