@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-08 20:29
+Last updated: 2026-12-09 00:15
 
 ## Project purpose
 
@@ -454,6 +454,9 @@ policy layered above those providers rather than another provider protocol.
 
 ## Setup and verification
 
+Git ignores local Python virtual environment directories named `.venv/` or
+matching `.venv-*/`.
+
 Development installation:
 
 ```bash
@@ -878,4 +881,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-08 20:29
+Last updated: 2026-12-09 00:15
