@@ -396,6 +396,41 @@ def sample(runtime, cli, env, stage, store, release, previous, benchmark):
         return digest
 
 
+def discover_and_resume(runtime, plan, cli, release, system_path, phase):
+    """Observe the read-only public discovery result before executing a CLI."""
+    previous_path = os.environ["PATH"]
+    # Windows installs to a supported common user location. Do not inject
+    # that location into PATH: a still-running GUI cannot assume that an
+    # installer has refreshed its inherited environment. Private POSIX
+    # prefixes deliberately use an explicitly configured absolute PATH.
+    windows = sys.platform == "win32"
+    os.environ["PATH"] = (
+        system_path if windows else str(cli.parent) + os.pathsep + system_path
+    )
+    try:
+        candidate = runtime.inspect_installation()
+        require(
+            candidate.status == "candidate_found"
+            and candidate.failure is None
+            and candidate.client_version is None
+            and candidate.executable is not None
+            and Path(candidate.executable) == cli.resolve(strict=True),
+            "installed_cli_discovery_not_verified",
+        )
+        phase["cli_discovery"] = (
+            "common_user_location" if windows else "explicit_private_prefix_path"
+        )
+        return runtime.resume_installation(
+            plan,
+            expected_executable=candidate.executable,
+            release_version=release,
+            user_step_completed=True,
+            timeout=90,
+        )
+    finally:
+        os.environ["PATH"] = previous_path
+
+
 def run(root, cached_assets, benchmark, report, expected_hosted_arch=None):
     verify_host(root, expected_hosted_arch)
     if expected_hosted_arch is not None:
@@ -477,18 +512,9 @@ def run(root, cached_assets, benchmark, report, expected_hosted_arch=None):
             asset = acquire(runtime, plan, root, release, cached_assets, size, sha, phase)
             phase["asset_sha256"] = sha
             cli = apply_release(asset, install, stage, sha, env, phase)
-            previous_path = os.environ["PATH"]
-            os.environ["PATH"] = str(cli.parent) + os.pathsep + system_path
-            try:
-                result = runtime.resume_installation(
-                    plan,
-                    expected_executable=str(cli),
-                    release_version=release,
-                    user_step_completed=True,
-                    timeout=90,
-                )
-            finally:
-                os.environ["PATH"] = previous_path
+            result = discover_and_resume(
+                runtime, plan, cli, release, system_path, phase
+            )
             phase["cli_status"] = result.status
             phase["cli_failure"] = result.failure.code if result.failure else None
             require(
