@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-09 00:15
+Last updated: 2026-12-09 22:06
 
 ## Project purpose
 
@@ -92,6 +92,13 @@ seven ordinary PR jobs passed, then #95 merged at
 [post-merge jobs](https://github.com/krahd/modelito/actions/runs/48148253132)
 passed. Server-side cancellation, reclaimed bytes, interactive GUI and
 system installation remain unverified.
+
+The install/upgrade acceptance harness now requires a read-only public
+installation discovery of the exact installed CLI before same-plan resume.
+Windows uses the common per-user installation location without a PATH
+injection; private POSIX prefixes use the explicit absolute PATH. Prior
+native runs do not establish this strengthened discovery gate. Ordinary
+offline regressions are required; no new installer execution is authorised.
 
 The install/upgrade acceptance harness now requires exact verified runtime,
 local single-model inventory/digest, private-store manifest and live owned child
@@ -881,4 +888,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-09 00:15
+Last updated: 2026-12-09 22:06

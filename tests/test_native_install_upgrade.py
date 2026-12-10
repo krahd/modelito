@@ -298,3 +298,64 @@ def test_upgrade_sample_requires_identity_on_both_sides_of_inference(monkeypatch
             native.sample(runtime, tmp_path / "ollama", {}, tmp_path,
                           tmp_path, release, digest, False)
     assert client.chat.call_count == (0 if case.startswith("before_") else 1)
+
+
+@pytest.mark.parametrize("system", ["win32", "linux", "darwin"])
+@pytest.mark.parametrize("case", ["valid", "not_found", "wrong_path", "version", "failure",
+                                  "missing_path", "resume_error"])
+def test_discovery_before_exact_release_resume(monkeypatch, tmp_path, system, case):
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform=system))
+    monkeypatch.setenv("PATH", "original")
+    cli = tmp_path / ("ollama.exe" if system == "win32" else "ollama")
+    cli.write_bytes(b"never executed")
+    cli = cli.resolve()
+    runtime, plan, phase = Mock(), object(), {}
+    candidate = SimpleNamespace(status="candidate_found", executable=str(cli),
+                                client_version=None, failure=None)
+    if case == "not_found":
+        candidate.status = "not_found"
+    if case == "wrong_path":
+        candidate.executable = str(tmp_path / "other-ollama")
+    if case == "version":
+        candidate.client_version = "0.40.19"
+    if case == "failure":
+        candidate.failure = object()
+    if case == "missing_path":
+        candidate.executable = None
+
+    expected_path = (
+        "system" if system == "win32"
+        else str(cli.parent) + native.os.pathsep + "system"
+    )
+
+    def inspect():
+        assert native.os.environ["PATH"] == expected_path
+        runtime.resume_installation.assert_not_called()
+        return candidate
+
+    runtime.inspect_installation.side_effect = inspect
+    if case == "resume_error":
+        runtime.resume_installation.side_effect = RuntimeError("resume failed")
+
+    if case == "valid":
+        assert native.discover_and_resume(runtime, plan, cli, "0.40.19", "system",
+                                          phase) is runtime.resume_installation.return_value
+        runtime.resume_installation.assert_called_once_with(
+            plan, expected_executable=str(cli), release_version="0.40.19",
+            user_step_completed=True, timeout=90,
+        )
+        assert phase == {"cli_discovery": (
+            "common_user_location" if system == "win32"
+            else "explicit_private_prefix_path"
+        )}
+    elif case == "resume_error":
+        with pytest.raises(RuntimeError, match="resume failed"):
+            native.discover_and_resume(runtime, plan, cli, "0.40.19", "system", phase)
+        runtime.resume_installation.assert_called_once()
+    else:
+        with pytest.raises(native.AcceptanceFailure, match="installed_cli_discovery_not_verified"):
+            native.discover_and_resume(runtime, plan, cli, "0.40.19", "system", phase)
+        runtime.resume_installation.assert_not_called()
+        assert not phase
+    runtime.inspect_installation.assert_called_once_with()
+    assert native.os.environ["PATH"] == "original"
