@@ -274,6 +274,61 @@ def test_strict_discovery_keeps_absolute_path_order(manager, tmp_path, monkeypat
     assert manager.inspect_installation().executable == str((first / name).resolve())
 
 
+
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows filesystem and profile discovery")
+@pytest.mark.parametrize("scenario", [
+    "localappdata", "profile", "missing", "directory", "relative", "path", "none",
+])
+def test_windows_discovery_without_path_refresh(manager, tmp_path, monkeypatch, scenario):
+    """Exercise the public read-only inspection using real Windows paths."""
+    cwd = tmp_path / "cwd"
+    profile = tmp_path / "profile"
+    local = tmp_path / "local"
+    path_dir = tmp_path / "path"
+    for directory in (cwd, profile, local, path_dir):
+        directory.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("USERPROFILE", str(profile))
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setenv("PATH", str(path_dir))
+    assert Path.home() == profile
+    monkeypatch.setattr(ollama_service.shutil, "which", lambda *a: pytest.fail("legacy lookup"))
+    monkeypatch.setattr(installation.subprocess, "run", lambda *a, **kw: pytest.fail("execution"))
+    monkeypatch.setattr(installation.subprocess, "Popen", lambda *a, **kw: pytest.fail("execution"))
+
+    def synthetic_cli(root):
+        cli = root / "Programs" / "Ollama" / "ollama.exe"
+        cli.parent.mkdir(parents=True)
+        cli.write_bytes(b"synthetic, never execute")
+        return cli
+
+    profile_cli = None
+    if scenario != "none":
+        profile_cli = synthetic_cli(profile / "AppData" / "Local")
+    expected = profile_cli
+    if scenario in ("localappdata", "path"):
+        expected = synthetic_cli(local)
+    if scenario == "profile":
+        monkeypatch.delenv("LOCALAPPDATA")
+    elif scenario == "directory":
+        (local / "Programs" / "Ollama" / "ollama.exe").mkdir(parents=True)
+    elif scenario == "relative":
+        synthetic_cli(cwd / "relative")
+        monkeypatch.setenv("LOCALAPPDATA", "relative")
+    elif scenario == "path":
+        expected = path_dir / "ollama.exe"
+        expected.write_bytes(b"synthetic, never execute")
+
+    result = manager.inspect_installation()
+    assert result.client_version is None
+    assert result.failure is None
+    if expected is None:
+        assert result.status == "not_found" and result.executable is None
+    else:
+        assert result.status == "candidate_found"
+        assert result.executable == str(expected.resolve())
+
+
 def test_legacy_discovery_keeps_existing_which_first(tmp_path, monkeypatch):
     legacy = tmp_path / "ollama"
     monkeypatch.setattr(ollama_service.shutil, "which", lambda name: str(legacy))
