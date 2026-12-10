@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-09 22:06
+Last updated: 2026-12-10 00:06
 
 ## Project purpose
 
@@ -92,6 +92,12 @@ seven ordinary PR jobs passed, then #95 merged at
 [post-merge jobs](https://github.com/krahd/modelito/actions/runs/48148253132)
 passed. Server-side cancellation, reclaimed bytes, interactive GUI and
 system installation remain unverified.
+
+The Windows discovery regression candidate exercises actual temporary filesystem
+locations using public read-only inspection: LOCALAPPDATA, profile fallback,
+missing/directory/relative candidates, absolute PATH precedence and absence.
+It uses non-executable synthetic bytes and prohibits subprocess creation.
+Ordinary native Windows CI is required; this is not interactive installer acceptance.
 
 The install/upgrade acceptance harness now requires a read-only public
 installation discovery of the exact installed CLI before same-plan resume.
@@ -888,4 +894,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-09 22:06
+Last updated: 2026-12-10 00:06
