@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-11 01:19
+Last updated: 2026-12-11 01:23
 
 ## Project purpose
 
@@ -898,4 +898,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-11 01:10
+Last updated: 2026-12-11 01:23
