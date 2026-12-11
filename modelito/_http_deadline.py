@@ -151,7 +151,9 @@ class CancellationToken:
         return unregister
 
 
-def read_ndjson_tail(response: Any, remaining: Callable[[], float]) -> bytes | None:
+def read_ndjson_tail(
+    response: Any, remaining: Callable[[], float], *, max_bytes: int = 64 * 1024
+) -> bytes | None:
     """After a semantic terminal record, require bounded HTTP-body completion.
 
     Return the first contradictory non-whitespace record for route-specific
@@ -161,7 +163,9 @@ def read_ndjson_tail(response: Any, remaining: Callable[[], float]) -> bytes | N
     avoid readline's peek path, which can suppress IncompleteRead. Keep the
     original deadline.
     """
-    budget = 64 * 1024
+    if type(max_bytes) is not int or not 0 <= max_bytes <= 64 * 1024:
+        raise ValueError("Invalid terminal padding bound")
+    budget = max_bytes
     if getattr(response, "chunked", False):
         pending = bytearray()
         while True:
