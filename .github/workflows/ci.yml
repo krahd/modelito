@@ -135,6 +135,82 @@ jobs:
           path: ${{ runner.temp }}/disk-consumer-*.json
           if-no-files-found: warn
 
+  batllm-consumers:
+    name: BatLLM ${{ matrix.consumer.name }} / ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        consumer:
+          - name: canonical
+            repository: krahd/BatLLM
+            ref: d7567405c0597a1120bf62fbd492c4a8bb372566
+            baseline: '1.5.2'
+          - name: teaching
+            repository: Taller-BatLLM/BatLLM
+            ref: f08876dd2875f778f0f29668b83965026d4e55cc
+            baseline: '1.4.9'
+        package: [published-baseline, built-candidate]
+    env:
+      BATLLM_RUN_OLLAMA_SMOKE: '0'
+      KIVY_NO_ARGS: '1'
+      KIVY_NO_CONSOLELOG: '1'
+      KIVY_WINDOW: mock
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out exact public consumer source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.consumer.repository }}
+          ref: ${{ matrix.consumer.ref }}
+          path: _batllm_consumer
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install exact consumer baseline in a fresh environment
+        env:
+          CONSUMER_REF: ${{ matrix.consumer.ref }}
+          BASELINE_VERSION: ${{ matrix.consumer.baseline }}
+        run: |
+          test "$(git -C _batllm_consumer rev-parse HEAD)" = "$CONSUMER_REF"
+          test ! -e _batllm_consumer/.venv_BatLLM
+          mkdir -m 700 "$RUNNER_TEMP/batllm-state"
+          echo "BATLLM_HOME=$RUNNER_TEMP/batllm-state" >> "$GITHUB_ENV"
+          python -m venv "$RUNNER_TEMP/batllm-env"
+          py="$RUNNER_TEMP/batllm-env/bin/python"
+          if [ -f _batllm_consumer/packaging/frozen/requirements-modelito.txt ]; then
+            "$py" -m pip download --no-deps --require-hashes --only-binary=:all: -r _batllm_consumer/packaging/frozen/requirements-modelito.txt -d "$RUNNER_TEMP/baseline"
+          else
+            "$py" -m pip download --no-deps --only-binary=:all: "modelito==$BASELINE_VERSION" -d "$RUNNER_TEMP/baseline"
+          fi
+          sha256sum "$RUNNER_TEMP/baseline/"*.whl
+          "$py" -m pip install -r _batllm_consumer/requirements.txt "$RUNNER_TEMP/baseline/"*.whl
+          "$py" -I -m pip check
+          "$py" -I -c 'import os; from importlib.metadata import version; assert version("modelito") == os.environ["BASELINE_VERSION"]'
+      - name: Build and verify the exact candidate wheel
+        if: matrix.package == 'built-candidate'
+        run: |
+          python -m pip install build twine
+          python -m build --outdir "$RUNNER_TEMP/candidate-dist"
+          python -m twine check "$RUNNER_TEMP/candidate-dist/"*
+          sha256sum "$RUNNER_TEMP/candidate-dist/"*.whl
+          py="$RUNNER_TEMP/batllm-env/bin/python"
+          "$py" -m pip install --no-deps --force-reinstall "$RUNNER_TEMP/candidate-dist/"*.whl
+          "$py" -I -m pip check
+          "$py" -I scripts/check_built_package.py
+          "$py" -I -c 'from modelito.runtime import RuntimeManager; assert callable(RuntimeManager.inspect_cloud_policy); assert callable(RuntimeManager.inspect_model_origin)'
+      - name: Execute consumer's full non-live test suite
+        working-directory: _batllm_consumer
+        env:
+          PYTHONPATH: src
+        run: |
+          "$RUNNER_TEMP/batllm-env/bin/python" run_tests.py non-live
+
   ollama-windows:
     name: Ollama regressions (Windows)
     runs-on: windows-latest

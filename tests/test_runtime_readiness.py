@@ -900,3 +900,111 @@ def test_delete_timeout_after_request_delivery_does_not_retry():
 def test_delete_does_not_relax_other_json_response_contracts():
     with _server(version=b"") as peer:
         assert _manager(peer).inspect().failure.code == "protocol"
+
+
+def test_direct_cloud_and_model_origin_observations(monkeypatch, tmp_path):
+    original = runtime.urlopen
+    calls = []
+
+    def checked(request, **kwargs):
+        calls.append((kwargs.get("use_proxies"), kwargs.get("follow_redirects")))
+        return original(request, **kwargs)
+
+    monkeypatch.setattr(runtime, "urlopen", checked)
+    with _server(
+        status={"cloud": {"disabled": True, "source": "both"}},
+        show={
+            "remote_model": "remote:latest",
+            "remote_host": "https://upstream.example",
+            "details": {
+                "remote_model": "nested:latest",
+                "remote_host": "https://nested.example",
+            },
+        },
+    ) as peer:
+        manager = _manager(peer, state_dir=tmp_path / "not-created")
+        cloud = manager.inspect_cloud_policy()
+        assert cloud.disabled is True and cloud.source == "both"
+        assert cloud.provider == "ollama" and cloud.endpoint == peer.endpoint
+        assert cloud.application_id == "readiness-test"
+        origin = manager.inspect_model_origin("tiny:latest")
+        assert origin.model == "tiny:latest"
+        assert origin.remote_model == "remote:latest"
+        assert origin.remote_host == "https://upstream.example"
+        assert origin.details_remote_model == "nested:latest"
+        assert origin.details_remote_host == "https://nested.example"
+        with pytest.raises(FrozenInstanceError):
+            setattr(cloud, "disabled", False)
+        assert peer.requests == [
+            ("GET", "/api/status", None),
+            ("POST", "/api/show", {"model": "tiny:latest"}),
+        ]
+        assert calls == [(False, False), (False, False)]
+        assert not manager.state_dir.exists()
+
+
+def test_missing_markers_remain_unknown_and_enabled_cloud_is_preserved():
+    with _server(status={"cloud": {"disabled": False}}, show={"details": {}}) as peer:
+        manager = _manager(peer)
+        cloud = manager.inspect_cloud_policy()
+        assert cloud.disabled is False and cloud.source is None
+        evidence = manager.inspect_model_origin("tiny")
+        assert evidence.model == "tiny"
+        assert evidence.remote_model is None and evidence.remote_host is None
+        assert evidence.details_remote_model is None and evidence.details_remote_host is None
+        assert peer.requests == [
+            ("GET", "/api/status", None),
+            ("POST", "/api/show", {"model": "tiny"}),
+        ]
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"cloud": None}, {"cloud": {"disabled": 1}},
+    {"cloud": {"disabled": "true"}}, {"cloud": {"disabled": True, "source": ""}},
+    {"cloud": {"disabled": True, "source": "x" * 65}},
+    b'{"cloud":{"disabled":true,"disabled":false}}',
+    {"error": "private-provider-message"},
+])
+def test_cloud_policy_invalid_evidence_is_not_local_only(body):
+    with _server(status=body) as peer:
+        with pytest.raises(RuntimeDownloadError) as caught:
+            _manager(peer).inspect_cloud_policy()
+        assert "private-provider-message" not in str(caught.value)
+        assert peer.requests == [("GET", "/api/status", None)]
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"details": []}, {"details": {"remote_model": False}},
+    {"details": {}, "remote_host": "https://user:password@upstream.example"},
+    {"details": {"remote_host": "file:///unreviewed"}},
+])
+def test_model_origin_invalid_evidence_is_rejected(body):
+    with _server(show=body) as peer:
+        with pytest.raises(RuntimeDownloadError) as caught:
+            _manager(peer).inspect_model_origin("tiny:latest")
+        assert "password" not in str(caught.value)
+        assert peer.requests == [("POST", "/api/show", {"model": "tiny:latest"})]
+
+
+def test_cloud_policy_does_not_follow_redirect_or_retry():
+    def redirect(handler, _peer):
+        _send(handler, {}, status=302, location="/api/version")
+
+    with _server(status=redirect) as peer:
+        with pytest.raises(RuntimeDownloadError):
+            _manager(peer).inspect_cloud_policy()
+        assert peer.requests == [("GET", "/api/status", None)]
+
+
+def test_runtime_evidence_pre_cancelled_and_invalid_model_do_not_connect():
+    with _server() as peer:
+        manager = _manager(peer)
+        token = CancellationToken()
+        token.cancel()
+        with pytest.raises(RuntimeCancelledError):
+            manager.inspect_cloud_policy(cancellation=token)
+        with pytest.raises(RuntimeCancelledError):
+            manager.inspect_model_origin("tiny", cancellation=token)
+        with pytest.raises(ValueError):
+            manager.inspect_model_origin("invalid model")
+        assert peer.requests == []

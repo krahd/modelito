@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-11 01:10
+Last updated: 2026-12-11 01:23
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-**Bounded native stream candidate (unreleased):** opt-in `OllamaStreamLimits` on the existing strict Ollama stream adds direct bounded transport, exact model/channel and token evidence, bounded thinking inspection and terminal metrics for governed consumers. Existing typed and legacy callers are unchanged. Added loopback tests; exact candidate CI, BatLLM compatibility and physical runtime parity remain pending. See `docs/TYPED-CHAT.md` and #27. No dependency or published version change.
+**Bridge runtime evidence candidate (unreleased):** additive `RuntimeManager.inspect_cloud_policy` and `inspect_model_origin` expose effective cloud-policy and top-level/nested remote-marker observations through the existing bounded native HTTP transport with proxies and redirects disabled. These are observations, not authorisation or proof of local-only service. See `docs/RUNTIME-READINESS.md` and the existing consolidation issue #27. The initial exact candidate passed hosted CI and the official SDK comparison; self-hosted integration was skipped. The new CI matrix exercises the exact public BatLLM canonical and teaching checkouts against their existing published baseline wheels and a separately built candidate wheel, using isolated environments and their full non-live tests. These new lanes remain pending. No physical Mac inference or release parity is claimed. No published package, existing API or BatLLM pin has changed. The execution container could not fetch the complete repository, so no full local test result is claimed.
+
+**Bounded native stream (merged, unreleased, #105):** opt-in `OllamaStreamLimits` on the existing strict Ollama stream adds direct bounded transport, exact model/channel and token evidence, bounded thinking inspection and terminal metrics for governed consumers. Existing typed and legacy callers are unchanged. Exact candidate CI and SDK comparison passed (Python 3.12: 1896 passed, 79 skipped; Windows native: 1184 passed, 85 skipped). Merged at a772646f17237db07ee502f3af9db40e2ddfcaf5. Actual consumer compatibility and physical runtime parity remain pending. See `docs/TYPED-CHAT.md` and #27. No dependency or published version change.
 
 **Modelito 1.5.2 is published.** The Responses adapter exposes recognised OpenAI Responses error codes alongside HTTP status. This distinguishes a temporary rate limit, exhausted credits and spending limits while excluding provider message text. Exact model identity failures have a distinct exception. The wheel and sdist match the published SHA-256 digests and PyPI provenance records. The verified wheel digest is `376b5482c7a472f7743773d4d38384af6c1cbdff4732d4055ec21398c295bd09`. Its 58 installed sources and timeout catalogue match tag `v1.5.2` at `814c6ff439f6d040be4119905959f4dc8b8b0c46`. All eight merged-main checks passed. [PyPI](https://pypi.org/project/modelito/1.5.2/) · [Publishing job](https://github.com/krahd/modelito/actions/runs/48186470948/job/147903678861)
 
@@ -896,4 +898,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-11 01:10
+Last updated: 2026-12-11 01:23
