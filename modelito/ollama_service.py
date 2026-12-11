@@ -1590,13 +1590,22 @@ def json_post(
     follow_redirects: bool = True,
     strict_json: bool = False,
     cancellation: Optional[CancellationToken] = None,
+    max_response_bytes: Optional[int] = None,
+    use_proxies: bool = True,
 ) -> Dict[str, Any]:
     """POST JSON with deadline/retry policy and opt-in strict protocol parsing.
 
     Existing callers retain redirect and JSON parsing behaviour. Strict typed
     callers refuse redirects and reject duplicate keys/non-finite JSON numbers.
+    An explicit response bound also requires complete HTTP framing and HTTP 200.
     """
 
+    if max_response_bytes is not None and (
+        type(max_response_bytes) is not int or not 1 <= max_response_bytes <= 64 * 1024 * 1024
+    ):
+        raise ValueError("Invalid JSON response byte bound")
+    if type(use_proxies) is not bool:
+        raise ValueError("Invalid proxy policy")
     merged_policy = policy or TransportPolicy(timeout=timeout)
 
     def _op() -> Dict[str, Any]:
@@ -1609,8 +1618,24 @@ def json_post(
         transport_options: Dict[str, Any] = {} if follow_redirects else {"follow_redirects": False}
         if cancellation is not None:
             transport_options["cancellation"] = cancellation
+        if not use_proxies:
+            transport_options["use_proxies"] = False
+        if max_response_bytes is not None:
+            transport_options["strict_ndjson"] = True
         with urlopen(request, timeout=merged_policy.timeout, **transport_options) as response:
-            body = response.read().decode("utf-8")
+            if max_response_bytes is None:
+                raw = response.read()
+            else:
+                if response.status != 200:
+                    raise ValueError("Bounded JSON response requires HTTP 200")
+                raw = response.read(max_response_bytes + 1)
+                if len(raw) > max_response_bytes:
+                    raise ValueError("JSON response exceeds byte bound")
+                if response.length not in (None, 0) or (
+                    response.chunked and not getattr(response, "_strict_chunk_complete", False)
+                ):
+                    raise ValueError("Incomplete bounded JSON response")
+            body = raw.decode("utf-8")
         if strict_json and body:
             return strict_json_loads(body)
         return json.loads(body) if body else {}
