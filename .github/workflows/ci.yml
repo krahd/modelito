@@ -158,7 +158,6 @@ jobs:
       KIVY_NO_ARGS: '1'
       KIVY_NO_CONSOLELOG: '1'
       KIVY_WINDOW: mock
-      BATLLM_HOME: ${{ runner.temp }}/batllm-state
     steps:
       - uses: actions/checkout@v4
         with:
@@ -180,7 +179,8 @@ jobs:
         run: |
           test "$(git -C _batllm_consumer rev-parse HEAD)" = "$CONSUMER_REF"
           test ! -e _batllm_consumer/.venv_BatLLM
-          mkdir -m 700 "$BATLLM_HOME"
+          mkdir -m 700 "$RUNNER_TEMP/batllm-state"
+          echo "BATLLM_HOME=$RUNNER_TEMP/batllm-state" >> "$GITHUB_ENV"
           python -m venv "$RUNNER_TEMP/batllm-env"
           py="$RUNNER_TEMP/batllm-env/bin/python"
           if [ -f _batllm_consumer/packaging/frozen/requirements-modelito.txt ]; then

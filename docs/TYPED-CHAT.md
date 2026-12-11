@@ -174,6 +174,24 @@ is reported as unknown, not proof that the requested setting took effect.
 Verified unsupported controls are rejected. A false or minimum-effort control
 must not be described as disabling reasoning without model-specific evidence.
 
+### Optional bounded native stream profile (candidate)
+
+Consumers with independent local execution policies can pass
+`OllamaStreamLimits(max_wire_bytes, max_event_bytes, max_events,
+max_text_bytes, max_output_tokens)` directly to
+`OllamaProvider.stream_typed(..., options=ChatOptions(...), limits=limits)`.
+It is additive; the generic Client/legacy contract is unchanged. The existing
+native transport and stream parser are reused, with proxies and redirects
+disabled, bounded thinking inspection, a positive explicit `num_predict`,
+exact reported model/assistant role, no remote or tool channels, a complete
+newline-terminated record for every event, bounded HTTP body/record/text
+counts (including uncaptured reasoning), no trailing body bytes, and
+terminal stop/length plus observed usage within the requested budget.
+Validated native terminal metrics are retained in provider metadata.
+Provisional deltas never establish completion. Cancellation remains
+client-side evidence only. This does not authenticate a listener, freeze
+the model store, or replace an external operator policy or sandbox.
+
 ## Response fields
 
 The existing `Response` remains the return type. Its first six positional fields
