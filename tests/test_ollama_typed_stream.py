@@ -25,7 +25,7 @@ from modelito import (
     ReasoningDelta,
     get_provider_capabilities,
 )
-from modelito.ollama import OllamaProvider
+from modelito.ollama import OllamaProvider, OllamaStreamLimits
 
 
 def frame(*, generate=False, answer=None, thinking=None, done=False, **metadata):
@@ -689,3 +689,109 @@ def test_terminal_rejects_invalid_framing_headers(wire_stream, monkeypatch, kind
     with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)):
         next(events)
     assert events.response is None and events.closed and [path for path, _payload in state["requests"]] == ["/api/generate" if generate else "/api/chat"]
+
+
+def bounded_frame(*, answer="", thinking="", done=False, **metadata):
+    result = frame(answer=answer, thinking=thinking, done=done, **metadata)
+    result["message"]["role"] = "assistant"
+    return result
+
+
+def bounded_stream(port, *, limits=None, settings=None, options=None, timeout=1):
+    if limits is None:
+        limits = OllamaStreamLimits(4096, 2048, 10, 100, 8)
+    return OllamaProvider(
+        host="http://127.0.0.1", port=port, model="qwen3:latest", timeout=timeout
+    ).stream_typed(
+        ["exact"], {"num_predict": 8, "keep_alive": 0, **(settings or {})},
+        options=options or ChatOptions(capture_reasoning=True), limits=limits,
+    )
+
+
+def test_bounded_native_stream_uses_existing_direct_transport(wire_stream, monkeypatch):
+    from modelito import _http_deadline
+
+    port, state = wire_stream
+    # This proxy is not contacted by either the show or chat request.
+    monkeypatch.setattr(_http_deadline, "_PROXIES", {"http": "http://127.0.0.1:1"})
+    state.update(framing="chunked", show={"details": {}}, chunks=[
+        wire_line(bounded_frame(answer="M", thinking="考")),
+        wire_line(bounded_frame(answer="\n", done=True, done_reason="stop",
+                                eval_count=2, prompt_eval_count=5, total_duration=42)),
+    ])
+    events = list(bounded_stream(port, settings={"think": True}))
+    result = events[-1].response
+    assert (result.text, result.reasoning_text, result.tokens_out) == ("M\n", "考", 2)
+    assert result.provider_metadata["native_terminal_metrics"] == {
+        "eval_count": 2, "prompt_eval_count": 5, "total_duration": 42,
+    }
+    assert [path for path, _ in state["requests"]] == ["/api/show", "/api/chat"]
+    assert state["requests"][-1][1]["options"]["num_predict"] == 8
+
+
+@pytest.mark.parametrize("kind", [
+    "record", "body", "count", "text", "hidden-reasoning", "model", "remote",
+    "role", "tools", "missing-tokens", "tokens", "reason", "torn", "tail",
+])
+def test_bounded_stream_never_finishes_outside_limits(wire_stream, kind):
+    port, state = wire_stream
+    limits = OllamaStreamLimits(4096, 2048, 10, 100, 8)
+    first = bounded_frame(answer="M")
+    terminal = bounded_frame(done=True, done_reason="stop", eval_count=1)
+    options = ChatOptions(capture_reasoning=True)
+    if kind == "record":
+        limits = replace(limits, max_event_bytes=50)
+    elif kind == "body":
+        n = len(wire_line(first)) + len(wire_line(terminal)) - 1
+        limits = replace(limits, max_wire_bytes=n, max_event_bytes=n)
+    elif kind == "count":
+        limits = replace(limits, max_events=1)
+    elif kind == "text":
+        first["message"]["content"] = "x" * 101
+    elif kind == "hidden-reasoning":
+        options = ChatOptions()
+        first["message"]["thinking"] = "考" * 34
+    elif kind == "model":
+        terminal["model"] = "qwen3"
+    elif kind == "remote":
+        first["remote_host"] = "https://example.invalid"
+    elif kind == "role":
+        first["message"].pop("role")
+    elif kind == "tools":
+        first["message"]["tool_calls"] = [{"function": {"name": "unreviewed"}}]
+    elif kind == "missing-tokens":
+        terminal.pop("eval_count")
+    elif kind == "tokens":
+        terminal["eval_count"] = 9
+    elif kind == "reason":
+        terminal["done_reason"] = "load"
+    chunks = [wire_line(first), wire_line(terminal)]
+    if kind == "torn":
+        chunks[-1] = chunks[-1].rstrip(b"\n")
+    elif kind == "tail":
+        chunks.append(b"\n")
+    state.update(framing="fixed", chunks=chunks)
+    events = bounded_stream(port, limits=limits, options=options)
+    with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)):
+        list(events)
+    assert events.closed and events.response is None
+    assert len(state["requests"]) == 1
+
+
+def test_bounded_thinking_inspection_refuses_oversized_response_before_chat(wire_stream):
+    port, state = wire_stream
+    state.update(framing="fixed", show={"details": {"padding": "x" * 5000}})
+    events = bounded_stream(port, settings={"think": False})
+    with pytest.raises((ModelitoBadResponseError, ModelitoProviderError)):
+        list(events)
+    assert events.closed and events.response is None
+    assert [path for path, _ in state["requests"]] == ["/api/show"]
+
+
+def test_bounded_stream_requires_explicit_token_limit_and_valid_profile(wire_stream):
+    port, state = wire_stream
+    with pytest.raises(ModelitoConfigurationError):
+        OllamaStreamLimits(4096, 2048, True, 100, 8)
+    with pytest.raises(ModelitoConfigurationError):
+        bounded_stream(port, settings={"num_predict": 9})
+    assert state["requests"] == []
