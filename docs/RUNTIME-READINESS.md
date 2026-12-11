@@ -8,6 +8,12 @@ Explicit local start/attach and receipt inspection are documented separately in
 [RUNTIME-LIFECYCLE.md](RUNTIME-LIFECYCLE.md); they are never implicit in inspection
 or model preparation.
 
+## Effective cloud policy and model-origin evidence (candidate)
+
+The additive runtime methods `inspect_cloud_policy(timeout=5.0, cancellation=None)` and `inspect_model_origin(model, timeout=5.0, cancellation=None)` reuse the existing bounded, no-retry native HTTP transport. They explicitly disable proxies and redirects and never launch, warm, download, generate or mutate configuration. The former reads one `GET /api/status`, requiring an actual boolean `cloud.disabled` and preserving the reported optional source; the latter reads one `POST /api/show` with the exact selected model and requires a details object, preserving validated remote-model and remote-host markers both at top level and within details. Both return immutable, endpoint-bound observations. Missing markers remain unknown; unsupported HTTP routes or malformed evidence raise a runtime error, never imply local-only operation. A runtime's report cannot authenticate its process or prove that it cannot access upstream services, or that an installed model store is immutable.
+
+This provides reusable protocol evidence for independently governed consumers such as Local Executor Bridge. The caller owns trusted endpoint/process/model identity, resource ceilings, policy and authorization; a bridge must independently require an approved disabled-policy source, verify its exact enrolled digest before/after inference, and reject remote markers. These APIs do not change existing runtime methods, Client, legacy APIs or dependency pins. They are a candidate until qualification and release; no bridge dependency upgrade is implied.
+
 ## Read-only inspection
 
 ```python
