@@ -43,6 +43,7 @@ __all__ = [
     "PreparedModel",
     "RunningModel",
     "RuntimeCancelledError",
+    "RuntimeCloudPolicy",
     "RuntimeDownloadError",
     "RuntimeFailure",
     "RuntimeInspection",
@@ -50,6 +51,7 @@ __all__ = [
     "RuntimeInstallPlan",
     "RuntimeLifecycleInspection",
     "RuntimeManager",
+    "RuntimeModelOrigin",
     "RuntimeOperationError",
     "RuntimeOwnership",
     "RuntimeReceipt",
@@ -100,6 +102,31 @@ class RunningModel:
     expires_at: str | None = None
     remote_model: str | None = None
     remote_host: str | None = None
+
+
+@dataclass(frozen=True)
+class RuntimeCloudPolicy:
+    """Provider-reported effective cloud policy, not server authentication."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    disabled: bool
+    source: str | None
+
+
+@dataclass(frozen=True)
+class RuntimeModelOrigin:
+    """Remote-alias observations from model metadata, not proof of local weights."""
+
+    provider: str
+    endpoint: str
+    application_id: str
+    model: str
+    remote_model: str | None
+    remote_host: str | None
+    details_remote_model: str | None
+    details_remote_host: str | None
 
 
 @dataclass(frozen=True)
@@ -1170,6 +1197,75 @@ class RuntimeManager:
                 status_code=failure.status_code,
             ) from None
 
+    def inspect_cloud_policy(
+        self,
+        *,
+        timeout: float = 5.0,
+        cancellation: CancellationToken | None = None,
+    ) -> RuntimeCloudPolicy:
+        """Read one effective /api/status report; no fallback or mutation.
+
+        Missing/invalid evidence raises a runtime protocol/HTTP error rather
+        than implying cloud inference is disabled. The source is reported
+        text, not an authority grant. This explicit observation uses a direct
+        endpoint request without environment proxies or redirects.
+        """
+        deadline = time.monotonic() + _timeout(timeout)
+        token = _cancellation(cancellation)
+        try:
+            data = self._request_object(
+                "/api/status", deadline, token, limit=_MAX_INSPECTION_BYTES,
+                use_proxies=False,
+            )
+            cloud = data.get("cloud")
+            if not isinstance(cloud, dict) or type(cloud.get("disabled")) is not bool:
+                raise _protocol("Ollama cloud policy evidence is missing or invalid")
+            source = _optional_string(cloud, "source")
+            if source is not None and len(source) > 64:
+                raise _protocol("Ollama cloud policy source exceeds the size limit")
+            _remaining(deadline, token)
+            return RuntimeCloudPolicy(
+                self.provider, self.endpoint, self.application_id,
+                cloud["disabled"], source,
+            )
+        except Exception as exc:
+            raise _map_error(exc) from None
+
+    def inspect_model_origin(
+        self,
+        model: str,
+        *,
+        timeout: float = 5.0,
+        cancellation: CancellationToken | None = None,
+    ) -> RuntimeModelOrigin:
+        """Read model-origin metadata once; never warm, pull or generate.
+
+        Inspect both top-level and details remote markers. Missing markers are
+        unknown observations, not proof that the server is local-only or that
+        its model store is immutable. The selected endpoint is contacted
+        directly, without proxies, redirects or model fallback.
+        """
+        selected = _model(model)
+        deadline = time.monotonic() + _timeout(timeout)
+        token = _cancellation(cancellation)
+        try:
+            data = self._request_object(
+                "/api/show", deadline, token, limit=_MAX_INSPECTION_BYTES,
+                payload={"model": selected}, use_proxies=False,
+            )
+            details = data.get("details")
+            if not isinstance(details, dict):
+                raise _protocol("Ollama model details are missing or invalid")
+            evidence = RuntimeModelOrigin(
+                self.provider, self.endpoint, self.application_id, selected,
+                _optional_string(data, "remote_model"), _remote_host(data),
+                _optional_string(details, "remote_model"), _remote_host(details),
+            )
+            _remaining(deadline, token)
+            return evidence
+        except Exception as exc:
+            raise _map_error(exc) from None
+
     def list_models(
         self,
         *,
@@ -1421,6 +1517,7 @@ class RuntimeManager:
         payload: dict[str, Any] | None = None,
         method: Literal["DELETE"] | None = None,
         allow_empty: bool = False,
+        use_proxies: bool = True,
         on_response: Callable[[], None] | None = None,
         resolved_addresses: _ResolvedAddresses | None = None,
         on_connection: Callable[[tuple[Any, ...]], None] | None = None,
@@ -1442,7 +1539,8 @@ class RuntimeManager:
         direct = (
             {"use_proxies": False, "resolved_addresses": resolved_addresses,
              "on_connection": on_connection}
-            if resolved_addresses is not None else {}
+            if resolved_addresses is not None
+            else ({} if use_proxies else {"use_proxies": False})
         )
         with urlopen(
             request,
