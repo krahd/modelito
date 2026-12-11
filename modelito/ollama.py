@@ -15,6 +15,7 @@ import time
 import uuid
 import warnings
 from copy import deepcopy
+from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Iterator, List, NoReturn, Optional
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -154,6 +155,35 @@ def _apply_ollama_settings(
         payload["options"] = options
 
 
+@dataclass(frozen=True)
+class OllamaStreamLimits:
+    """Opt-in strict native chat bounds; not an endpoint trust or access policy.
+
+    Bounds apply to HTTP body bytes, native newline-terminated records and
+    combined UTF-8 answer/reasoning bytes. The caller still owns authentication,
+    service/model identity, OS isolation and server-side cancellation evidence.
+    """
+
+    max_wire_bytes: int
+    max_event_bytes: int
+    max_events: int
+    max_text_bytes: int
+    max_output_tokens: int
+
+    def __post_init__(self) -> None:
+        values = (
+            (self.max_wire_bytes, 64 * 1024 * 1024),
+            (self.max_event_bytes, 1024 * 1024),
+            (self.max_events, 100_000),
+            (self.max_text_bytes, 16 * 1024 * 1024),
+            (self.max_output_tokens, 1_000_000),
+        )
+        if any(type(value) is not int or not 1 <= value <= ceiling for value, ceiling in values):
+            raise ModelitoConfigurationError("Invalid native stream limits")
+        if max(self.max_event_bytes, self.max_text_bytes) > self.max_wire_bytes:
+            raise ModelitoConfigurationError("Native event/text bound exceeds body bound")
+
+
 class OllamaProvider:
     """Provider for local Ollama runtimes.
 
@@ -236,6 +266,7 @@ class OllamaProvider:
         settings: Optional[dict[str, Any]] = None,
         *,
         options: ChatOptions,
+        limits: Optional[OllamaStreamLimits] = None,
     ) -> ChatEventStream:
         """Prepare a single lazy native event stream with explicit cleanup.
 
@@ -246,6 +277,12 @@ class OllamaProvider:
         path, payload, timeout = self._prepare_typed_request(
             messages, settings, options, stream=True
         )
+        if limits is not None:
+            if type(limits) is not OllamaStreamLimits or path != "/api/chat":
+                raise ModelitoConfigurationError("Bounded native stream requires explicit chat")
+            tokens = payload.get("options", {}).get("num_predict")
+            if type(tokens) is not int or not 1 <= tokens <= limits.max_output_tokens:
+                raise ModelitoConfigurationError("Explicit bounded output-token budget required")
         url = endpoint_url(self.host, self.port, path)
         show_url = endpoint_url(self.host, self.port, "/api/show")
         cancellation = CancellationToken()
@@ -265,7 +302,7 @@ class OllamaProvider:
                 remaining()
 
         return ChatEventStream(
-            self._typed_events(path, url, show_url, payload, options, remaining, cancellation),
+            self._typed_events(path, url, show_url, payload, options, remaining, cancellation, limits),
             options=options,
             close=cancellation.cancel,
             deadline_check=check_deadline,
@@ -431,10 +468,13 @@ class OllamaProvider:
     def _typed_post(
         self, path: str, payload: dict[str, Any], timeout: float, *,
         url: Optional[str] = None, cancellation: Optional[CancellationToken] = None,
+        max_response_bytes: Optional[int] = None,
     ) -> Any:
         """One bounded request; error messages do not echo provider/user content."""
         try:
-            extra = {"cancellation": cancellation} if cancellation is not None else {}
+            extra: dict[str, Any] = {"cancellation": cancellation} if cancellation is not None else {}
+            if max_response_bytes is not None:
+                extra.update(max_response_bytes=max_response_bytes, use_proxies=False)
             return json_post(
                 url or endpoint_url(self.host, self.port, path), payload, timeout=timeout,
                 policy=TransportPolicy(timeout=timeout, max_attempts=1),
@@ -466,10 +506,12 @@ class OllamaProvider:
     def _typed_thinking_control(
         self, requested: Any, timeout: float, *, model: Optional[str] = None,
         url: Optional[str] = None, cancellation: Optional[CancellationToken] = None,
+        max_response_bytes: Optional[int] = None,
     ) -> dict[str, Any]:
+        extra = {} if max_response_bytes is None else {"max_response_bytes": max_response_bytes}
         native = self._typed_post(
             "/api/show", {"model": self.model if model is None else model}, timeout,
-            url=url, cancellation=cancellation,
+            url=url, cancellation=cancellation, **extra,
         )
         if not isinstance(native, dict) or "error" in native:
             raise ModelitoBadResponseError("Ollama model inspection failed")
@@ -590,6 +632,7 @@ class OllamaProvider:
     def _typed_events(
         self, path: str, url: str, show_url: str, payload: dict[str, Any],
         options: ChatOptions, remaining: Callable[[], float], cancellation: CancellationToken,
+        limits: Optional[OllamaStreamLimits] = None,
     ) -> Iterator[ChatEvent]:
         remaining()  # Start the total budget on first iteration, not construction.
         sequence = 0
@@ -598,11 +641,13 @@ class OllamaProvider:
         tools: list[dict[str, Any]] = []
         raw: list[dict[str, Any]] = []
         control: dict[str, Any] = {}
+        wire_bytes = record_count = text_bytes = 0
         try:
             if "think" in payload:
                 control = self._typed_thinking_control(
                     payload["think"], remaining(), model=payload["model"],
                     url=show_url, cancellation=cancellation,
+                    **({} if limits is None else {"max_response_bytes": limits.max_wire_bytes}),
                 )
             request = Request(
                 url, data=_json.dumps(payload, allow_nan=False).encode("utf-8"),
@@ -610,19 +655,46 @@ class OllamaProvider:
             )
             with urlopen(
                 request, timeout=remaining(), cancellation=cancellation, follow_redirects=False,
-                strict_ndjson=True,
+                strict_ndjson=True, **({} if limits is None else {"use_proxies": False}),
             ) as transport:
+                if limits is not None and transport.status != 200:
+                    raise ModelitoBadResponseError("Bounded native stream requires HTTP 200")
                 while True:
                     remaining()
-                    line = transport.readline()
+                    line = transport.readline() if limits is None else transport.readline(
+                        min(limits.max_event_bytes, limits.max_wire_bytes - wire_bytes) + 1
+                    )
                     if not line:
                         raise ModelitoBadResponseError("Ollama stream ended before done")
+                    if limits is not None:
+                        wire_bytes += len(line)
+                        record_count += 1
+                        if (len(line) > limits.max_event_bytes or wire_bytes > limits.max_wire_bytes
+                                or record_count > limits.max_events or not line.endswith(b"\n")
+                                or not line.strip()):
+                            raise ModelitoBadResponseError("Bounded native stream record exceeds contract")
                     if not line.strip():
                         continue
                     native = strict_json_loads(line.decode("utf-8"))
                     carrier, text, thinking, native_tools = self._typed_fields(
-                        native, path, payload["model"], allow_metadata=True
+                        native, path, payload["model"], allow_metadata=limits is None
                     )
+                    if limits is not None:
+                        if (native["model"] != payload["model"] or carrier.get("role") != "assistant"
+                                or type(carrier.get("content")) is not str or native_tools
+                                or any(record.get(key) not in (None, "")
+                                       for record in (native, carrier)
+                                       for key in ("remote_model", "remote_host"))):
+                            raise ModelitoBadResponseError("Bounded native stream identity or channels differ")
+                        text_bytes += len(text.encode("utf-8")) + len(thinking.encode("utf-8"))
+                        if text_bytes > limits.max_text_bytes:
+                            raise ModelitoBadResponseError("Bounded native stream text exceeds limit")
+                        if native["done"] and (
+                            native.get("done_reason") not in ("stop", "length")
+                            or type(native.get("eval_count")) is not int
+                            or not 0 <= native["eval_count"] <= payload["options"]["num_predict"]
+                        ):
+                            raise ModelitoBadResponseError("Bounded native stream terminal budget is unverified")
                     if options.capture_raw:
                         raw.append(deepcopy(native))
                     tools.extend(native_tools)
@@ -653,8 +725,17 @@ class OllamaProvider:
                             terminal, options, control, endpoint=path,
                             requested_model=payload["model"], raw_payload=raw,
                         )
+                        if limits is not None:
+                            response.provider_metadata["native_terminal_metrics"] = {
+                                key: native[key]
+                                for key in ("total_duration", "load_duration", "prompt_eval_count",
+                                            "prompt_eval_duration", "eval_count", "eval_duration")
+                                if type(native.get(key)) is int and 0 <= native[key] <= 2**63 - 1
+                            }
                         validate_typed_response(response, options)
-                        trailing = read_ndjson_tail(transport, remaining)
+                        trailing = read_ndjson_tail(
+                            transport, remaining, **({} if limits is None else {"max_bytes": 0})
+                        )
                         if trailing is not None:
                             extra = strict_json_loads(trailing.decode("utf-8"))
                             if isinstance(extra, dict) and "error" in extra:
