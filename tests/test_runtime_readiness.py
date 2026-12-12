@@ -1008,3 +1008,86 @@ def test_runtime_evidence_pre_cancelled_and_invalid_model_do_not_connect():
         with pytest.raises(ValueError):
             manager.inspect_model_origin("invalid model")
         assert peer.requests == []
+
+
+def test_direct_runtime_observations_bypass_actual_proxy(monkeypatch):
+    """Both legs of inspection and independent inventories bypass the proxy."""
+    with _server(
+        version={"version": "proxy-version"},
+        tags={"models": [{"name": "tiny", "digest": "proxy-manifest"}]},
+        ps={"models": [{"name": "tiny", "digest": "proxy-running"}]},
+    ) as proxy, _server(
+        ps={"models": [{"name": "tiny", "digest": "direct-running"}]},
+    ) as peer:
+        monkeypatch.setattr("modelito._http_deadline._PROXIES", {"http": proxy.endpoint})
+        monkeypatch.setattr("urllib.request.proxy_bypass", lambda _host: False)
+        manager = _manager(peer)
+        legacy = manager.inspect("tiny")
+        assert legacy.version == "proxy-version"
+        assert legacy.installed_model.digest == "proxy-manifest"
+        assert manager.list_models()[0].digest == "proxy-manifest"
+        assert manager.list_running_models()[0].digest == "proxy-running"
+        assert len(proxy.requests) == 4
+        assert peer.requests == []
+
+        direct = manager.inspect("tiny", use_proxies=False)
+        assert direct.failure is None and direct.version == "0.12.6"
+        assert direct.installed_model.digest == "manifest"
+        assert manager.list_models(use_proxies=False)[0].digest == "manifest"
+        assert manager.list_running_models(use_proxies=False)[0].digest == "direct-running"
+        assert peer.requests == [
+            ("GET", "/api/version", None), ("GET", "/api/tags", None),
+            ("GET", "/api/tags", None), ("GET", "/api/ps", None),
+        ]
+        assert len(proxy.requests) == 4
+
+
+@pytest.mark.parametrize("operation", ["inspect", "list_models", "list_running_models"])
+@pytest.mark.parametrize("invalid", [None, 0, 1, "false"])
+def test_runtime_observation_rejects_non_boolean_proxy_policy(operation, invalid):
+    with _server() as peer:
+        with pytest.raises(ValueError, match="use_proxies"):
+            getattr(_manager(peer), operation)(use_proxies=invalid)
+        assert peer.requests == []
+
+
+@pytest.mark.parametrize("operation", ["inspect", "list_models", "list_running_models"])
+def test_direct_runtime_observation_pre_cancelled(operation):
+    with _server() as peer:
+        token = CancellationToken()
+        token.cancel()
+        with pytest.raises(RuntimeCancelledError):
+            getattr(_manager(peer), operation)(use_proxies=False, cancellation=token)
+        assert peer.requests == []
+
+
+@pytest.mark.parametrize("operation,route", [
+    ("inspect", "version"), ("list_models", "tags"), ("list_running_models", "ps"),
+])
+def test_direct_runtime_observations_refuse_redirects(operation, route):
+    def redirect(handler, _peer):
+        _send(handler, {}, status=302, location="/api/other")
+
+    with _server(**{route: redirect}) as peer:
+        method = getattr(_manager(peer), operation)
+        if operation == "inspect":
+            result = method(use_proxies=False)
+            assert result.failure is not None and result.failure.code == "http"
+        else:
+            with pytest.raises(RuntimeDownloadError) as caught:
+                method(use_proxies=False)
+            assert caught.value.code == "http"
+        assert peer.requests == [("GET", "/api/" + route, None)]
+
+
+def test_direct_inspection_does_not_retry_failed_inventory_via_proxy(monkeypatch):
+    with _server() as proxy, _server(tags={"models": None}) as peer:
+        monkeypatch.setattr("modelito._http_deadline._PROXIES", {"http": proxy.endpoint})
+        monkeypatch.setattr("urllib.request.proxy_bypass", lambda _host: False)
+        result = _manager(peer).inspect("tiny", use_proxies=False)
+        assert result.version == "0.12.6" and result.verified_runtime is True
+        assert result.failure.code == "protocol" and result.model_present is None
+        assert peer.requests == [
+            ("GET", "/api/version", None), ("GET", "/api/tags", None),
+        ]
+        assert proxy.requests == []
