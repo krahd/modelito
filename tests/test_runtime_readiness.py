@@ -1091,3 +1091,13 @@ def test_direct_inspection_does_not_retry_failed_inventory_via_proxy(monkeypatch
             ("GET", "/api/version", None), ("GET", "/api/tags", None),
         ]
         assert proxy.requests == []
+
+
+@pytest.mark.parametrize("operation", ["inspect", "list_models", "list_running_models"])
+@pytest.mark.parametrize("use_proxies", [True, False])
+@pytest.mark.parametrize("invalid", [False, 0, "", [], object()])
+def test_inventory_observations_validate_cancellation_before_io(operation, use_proxies, invalid):
+    with _server() as peer:
+        with pytest.raises(ValueError, match="cancellation must be a CancellationToken or None"):
+            getattr(_manager(peer), operation)(cancellation=invalid, use_proxies=use_proxies)
+        assert peer.requests == []

@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-12 05:13
+Last updated: 2026-12-12 07:06
 
 ## Project purpose
 
@@ -11,6 +11,8 @@ token/timeout helpers, Ollama administration, and deterministic/offline-friendly
 test fallbacks.
 
 ## Current state
+
+**Inventory cancellation validation (candidate):** `RuntimeManager.list_models` now validates explicit cancellation arguments through the same helper as `inspect` and `list_running_models`, before I/O. Previously false-valued invalid inputs silently became fresh uncancelled tokens. Both proxy policies are covered by new loopback regressions. #106 merged-main CI 48951597695 passed; this follow-on needs exact-head CI and review. No release or consumer pin changes.
 
 **Bridge runtime evidence candidate (unreleased):** additive `RuntimeManager.inspect_cloud_policy` and `inspect_model_origin` expose effective cloud-policy and top-level/nested remote-marker observations through the existing bounded native HTTP transport with proxies and redirects disabled. These are observations, not authorisation or proof of local-only service. See `docs/RUNTIME-READINESS.md` and the existing consolidation issue #27. The initial exact candidate passed hosted CI and the official SDK comparison; self-hosted integration was skipped. The new CI matrix exercises the exact public BatLLM canonical and teaching checkouts against their existing published baseline wheels and a separately built candidate wheel, using isolated environments and their full non-live tests. Both actual consumer baselines and the exact candidate wheel passed their full non-live suites in #104; merged-main CI 48713190299 passed. The next additive candidate gives the existing read-only `inspect`, `list_models` and `list_running_models` methods an explicit `use_proxies=False` option, preserving defaults and the shared bounded no-redirect transport. Loopback proxy, redirect, cancellation and strict argument regressions are included; exact candidate CI is required. No physical Mac inference or release parity is claimed. No published package, existing API or BatLLM pin has changed. The execution container could not fetch the complete repository, so no full local test result is claimed.
 
@@ -898,4 +900,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-12 05:13
+Last updated: 2026-12-12 07:06

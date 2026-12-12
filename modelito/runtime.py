@@ -1288,10 +1288,9 @@ class RuntimeManager:
         if type(use_proxies) is not bool:
             raise ValueError("use_proxies must be a boolean")
         deadline = time.monotonic() + _timeout(timeout)
+        token = _cancellation(cancellation)
         try:
-            return self._list_models(
-                deadline, cancellation or CancellationToken(), use_proxies=use_proxies
-            )
+            return self._list_models(deadline, token, use_proxies=use_proxies)
         except Exception as exc:
             error = _map_error(exc)
             raise error from None
