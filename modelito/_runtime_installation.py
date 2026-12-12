@@ -567,6 +567,9 @@ def download_installation_distribution(
         # os.link refuses an existing target, including an unrelated file
         # created while the download was in flight; unlike os.replace it
         # cannot erase a prior installer or a completed user download.
+        # Final filesystem inspection can consume the remaining deadline or
+        # overlap cancellation. Do not start publication after either is observed.
+        _remaining(deadline, token)
         os.link(temporary, target, follow_symlinks=False)
         temporary.unlink()
         temporary = None

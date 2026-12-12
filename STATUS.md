@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-12 11:06
+Last updated: 2026-12-12 12:06
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-**Installer staging continuity (candidate):** the POSIX pre-publication check now retains the full verified descriptor identity, including ctime, to reject an intervening same-inode rewrite with restored mtime. Windows retains its existing path/descriptor timestamp policy. An actual local filesystem probe reproduced the old predicate accepting changed bytes and the new predicate rejecting them. The full download-path regression and hosted CI remain pending. This is not atomic protection against every concurrent namespace or file mutation; OS handoff still requires separate evidence and consent.
+**Installer publication boundary (candidate):** cancellation and the total deadline are rechecked immediately before the exclusive hard-link operation, after final staged-file and directory inspection. Three deterministic offline regression scenarios cover cancellation, timeout and their precedence during inspection. Exact-head CI is pending; this is not atomic cancellation once publication starts. No installer execution or release change.
+
+**Installer staging continuity (merged, unreleased, #108):** the POSIX pre-publication check now retains the full verified descriptor identity, including ctime, to reject an intervening same-inode rewrite with restored mtime. Windows retains its existing path/descriptor timestamp policy. An actual local filesystem probe reproduced the old predicate accepting changed bytes and the new predicate rejecting them. The full download-path regression and hosted CI passed; merged at `f4d62373`, with all 12 merged-main jobs in 48984253512 successful. This is not atomic protection against every concurrent namespace or file mutation; OS handoff still requires separate evidence and consent.
 
 **Inventory cancellation validation (unreleased):** `RuntimeManager.list_models` now validates explicit cancellation arguments through the same helper as `inspect` and `list_running_models`, before I/O. Previously false-valued invalid inputs silently became fresh uncancelled tokens. Both proxy policies are covered by new loopback regressions. #106 merged-main CI 48951597695 passed; #107 merged as `80652594` after all 12 applicable PR checks passed, with 30 new regressions; merged-main CI 48966916538 passed. No release or consumer pin changes.
 
@@ -902,4 +904,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-12 11:06
+Last updated: 2026-12-12 12:06

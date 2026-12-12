@@ -280,6 +280,44 @@ def test_download_rejects_post_readback_rewrite_with_restored_mtime(
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("boundary,expected", [
+    ("cancel", "cancelled"),
+    ("timeout", "timeout"),
+    ("both", "cancelled"),
+])
+def test_download_rechecks_deadline_and_cancellation_before_publication(
+    runtime, peer, tmp_path, monkeypatch, boundary, expected,
+):
+    token = CancellationToken()
+    clock = [100.0]
+    monkeypatch.setattr(installation.time, "monotonic", lambda: clock[0])
+    original_lstat = Path.lstat
+    inspected = []
+
+    def lstat(path):
+        result = original_lstat(path)
+        if (
+            path.parent == tmp_path and path.name.startswith(".modelito-")
+            and path.suffix == ".partial" and not inspected
+        ):
+            # First staged-path stat occurs after descriptor readback and close.
+            # Advance the clock / cancel during this final filesystem inspection.
+            inspected.append(path)
+            if boundary in {"cancel", "both"}:
+                token.cancel()
+            if boundary in {"timeout", "both"}:
+                clock[0] = 104.0
+        return result
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    with pytest.raises(RuntimeOperationError) as failure:
+        download(runtime, tmp_path, cancellation=token)
+    assert failure.value.code == expected
+    assert len(inspected) == 1
+    assert len(peer["metadata"]) == len(peer["requests"]) == 1
+    assert not list(tmp_path.iterdir())
+
+
 def test_download_callback_error_is_not_fabricated_success(runtime, peer, tmp_path):
     def callback(_received, _total):
         raise RuntimeError("private UI exception")
