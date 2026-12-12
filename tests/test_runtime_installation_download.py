@@ -217,6 +217,60 @@ def test_download_cannot_overwrite_racing_user_file(runtime, peer, tmp_path):
     assert not list(tmp_path.glob(".modelito-*.partial"))
 
 
+@pytest.mark.parametrize("replacement", ["missing", "file", "directory"])
+def test_download_preserves_unknown_staging_name_after_link(
+    runtime, peer, tmp_path, monkeypatch, replacement,
+):
+    original_link = os.link
+    changed = []
+
+    def link(source, target, **kwargs):
+        original_link(source, target, **kwargs)
+        partial = Path(source)
+        partial.unlink()
+        if replacement == "file":
+            partial.write_bytes(b"unrelated user data")
+        elif replacement == "directory":
+            partial.mkdir()
+        changed.append(partial)
+
+    monkeypatch.setattr(installation.os, "link", link)
+    with pytest.raises(RuntimeOperationError) as failure:
+        download(runtime, tmp_path)
+    assert failure.value.code == "distribution_changed"
+    assert len(changed) == 1
+    assert (tmp_path / NAME).read_bytes() == PAYLOAD
+    if replacement == "file":
+        assert changed[0].read_bytes() == b"unrelated user data"
+    elif replacement == "directory":
+        assert changed[0].is_dir()
+    else:
+        assert not changed[0].exists()
+    assert len(peer["metadata"]) == len(peer["requests"]) == 1
+
+
+def test_download_does_not_retry_uncertain_post_link_cleanup(
+    runtime, peer, tmp_path, monkeypatch,
+):
+    original_unlink = Path.unlink
+    attempts = []
+
+    def unlink(path, *args, **kwargs):
+        if path.parent == tmp_path and path.suffix == ".partial":
+            attempts.append(path)
+            raise PermissionError("synthetic cleanup failure")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(RuntimeOperationError) as failure:
+        download(runtime, tmp_path)
+    assert failure.value.code == "distribution_changed"
+    assert len(attempts) == 1
+    assert attempts[0].read_bytes() == PAYLOAD
+    assert (tmp_path / NAME).read_bytes() == PAYLOAD
+    assert len(peer["metadata"]) == len(peer["requests"]) == 1
+
+
 @pytest.mark.parametrize("mutation", ["rewrite", "append"])
 def test_download_rejects_same_inode_staging_mutation(runtime, peer, tmp_path, mutation):
     # A full 1 MiB block exceeds the file buffer, so the callback can
