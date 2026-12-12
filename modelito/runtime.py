@@ -1058,21 +1058,29 @@ class RuntimeManager:
         *,
         timeout: float = 5.0,
         cancellation: CancellationToken | None = None,
+        use_proxies: bool = True,
     ) -> RuntimeInspection:
         """Read version and optional inventory once, without warming or launching.
 
         Operational failures are returned as structured evidence. Cancellation
         raises RuntimeCancelledError; invalid arguments raise ValueError before
         network work. Model presence never establishes model readiness.
+        Set use_proxies=False for direct version and inventory observations;
+        redirects are refused in either mode.
         """
+        if type(use_proxies) is not bool:
+            raise ValueError("use_proxies must be a boolean")
         selected = _model(model) if model is not None else None
         deadline = time.monotonic() + _timeout(timeout)
-        return self._inspect(selected, deadline, _cancellation(cancellation))
+        return self._inspect(
+            selected, deadline, _cancellation(cancellation), use_proxies=use_proxies
+        )
 
     def _inspect(
         self, model: str | None, deadline: float, cancellation: CancellationToken,
         *, resolved_addresses: _ResolvedAddresses | None = None,
         on_connection: Callable[[tuple[Any, ...]], None] | None = None,
+        use_proxies: bool = True,
     ) -> RuntimeInspection:
         snapshot = RuntimeInspection(
             self.provider, self.endpoint, self.application_id, model=model
@@ -1089,6 +1097,7 @@ class RuntimeManager:
                 cancellation,
                 limit=_MAX_INSPECTION_BYTES,
                 on_response=received_response,
+                use_proxies=use_proxies,
                 resolved_addresses=resolved_addresses,
                 on_connection=on_connection,
             )
@@ -1099,7 +1108,9 @@ class RuntimeManager:
                 snapshot, reachable=True, verified_runtime=True, version=version
             )
             if model is not None:
-                models = self._list_models(deadline, cancellation)
+                models = self._list_models(
+                    deadline, cancellation, use_proxies=use_proxies
+                )
                 matching = [
                     item
                     for item in models
@@ -1271,20 +1282,26 @@ class RuntimeManager:
         *,
         timeout: float = 5.0,
         cancellation: CancellationToken | None = None,
+        use_proxies: bool = True,
     ) -> tuple[InstalledModel, ...]:
-        """Read this endpoint's inventory once, without CLI or endpoint fallback."""
+        """Read inventory once; use_proxies=False selects direct transport."""
+        if type(use_proxies) is not bool:
+            raise ValueError("use_proxies must be a boolean")
         deadline = time.monotonic() + _timeout(timeout)
         try:
-            return self._list_models(deadline, cancellation or CancellationToken())
+            return self._list_models(
+                deadline, cancellation or CancellationToken(), use_proxies=use_proxies
+            )
         except Exception as exc:
             error = _map_error(exc)
             raise error from None
 
     def _list_models(
-        self, deadline: float, cancellation: CancellationToken
+        self, deadline: float, cancellation: CancellationToken, *, use_proxies: bool = True
     ) -> tuple[InstalledModel, ...]:
         data = self._request_object(
-            "/api/tags", deadline, cancellation, limit=_MAX_INVENTORY_BYTES
+            "/api/tags", deadline, cancellation, limit=_MAX_INVENTORY_BYTES,
+            use_proxies=use_proxies,
         )
         result = tuple(model for _, model in _inventory_entries(data))
         _remaining(deadline, cancellation)
@@ -1295,25 +1312,30 @@ class RuntimeManager:
         *,
         timeout: float = 5.0,
         cancellation: CancellationToken | None = None,
+        use_proxies: bool = True,
     ) -> tuple[RunningModel, ...]:
         """Read /api/ps once at the selected endpoint; never load or unload.
 
         A snapshot of loaded models is not an inference-readiness guarantee.
         Missing counters remain None; expiry is preserved as provider text.
         Invalid input fails before I/O, and no fallback or retry is used.
+        Set use_proxies=False for a direct observation.
         """
+        if type(use_proxies) is not bool:
+            raise ValueError("use_proxies must be a boolean")
         deadline = time.monotonic() + _timeout(timeout)
         token = _cancellation(cancellation)
         try:
-            return self._list_running_models(deadline, token)
+            return self._list_running_models(deadline, token, use_proxies=use_proxies)
         except Exception as exc:
             raise _map_error(exc) from None
 
     def _list_running_models(
-        self, deadline: float, token: CancellationToken
+        self, deadline: float, token: CancellationToken, *, use_proxies: bool = True
     ) -> tuple[RunningModel, ...]:
         data = self._request_object(
-            "/api/ps", deadline, token, limit=_MAX_INVENTORY_BYTES
+            "/api/ps", deadline, token, limit=_MAX_INVENTORY_BYTES,
+            use_proxies=use_proxies,
         )
         result = tuple(
             RunningModel(
