@@ -141,9 +141,13 @@ operation begins, subsequent cancellation cannot promise to undo it. The operati
 the published size, identity and observed modification time. These checks
 detect ordinary staging corruption, not arbitrary concurrent modification by
 another process running as the same user; validation before a later use remains
-necessary. Publication cannot overwrite an existing user file. The temporary name is removed only when its identity is still known;
-uncertain replacement or post-publication cleanup failures are not labelled
-successful. The routine uses no installer shell, package manager, elevation,
+necessary. Publication cannot overwrite an existing user file. After publication, the
+temporary name is checked again against the created file's identity before
+removal. An observed replacement, missing name or failed removal is reported
+as a distribution change; uncertain cleanup is not retried and the published
+target is preserved for explicit reinspection. This check is not an atomic
+compare-and-unlink operation and does not eliminate a concurrent namespace
+race between inspection and removal. The routine uses no installer shell, package manager, elevation,
 browser or user preference mutation. Running it on an application-controlled
 thread is necessary for a responsive user interface. Application callbacks
 remain ordinary synchronous Python callbacks and cannot be pre-empted by a

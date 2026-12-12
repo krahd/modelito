@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-12 12:06
+Last updated: 2026-12-12 14:06
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-**Installer publication boundary (candidate):** cancellation and the total deadline are rechecked immediately before the exclusive hard-link operation, after final staged-file and directory inspection. Three deterministic offline regression scenarios cover cancellation, timeout and their precedence during inspection. Exact-head CI is pending; this is not atomic cancellation once publication starts. No installer execution or release change.
+**Installer staging cleanup (candidate):** after exclusive hard-link publication, the temporary pathname is checked against the created file's identity again before removal. Unknown or missing objects and failed removal produce a distribution-change error without retrying uncertain cleanup or deleting the published target. Isolated actual-filesystem probes reproduced the previous unconditional unlink removing unrelated data, and exercised normal removal, replaced/missing names, symlink, directory and permission failure against the revised helper. Four full-download regression cases are added; exact-head CI and independent review remain required. The check is not atomic compare-and-unlink and does not eliminate all concurrent namespace races. No installer execution or release change.
+
+**Installer publication boundary (merged, unreleased, #109):** cancellation and the total deadline are rechecked immediately before the exclusive hard-link operation, after final staged-file and directory inspection. Three deterministic offline regression scenarios cover cancellation, timeout and their precedence during inspection. Merged at `d4272f0f`; all 12 merged-main jobs in 48989985441 passed. This is not atomic cancellation once publication starts.
 
 **Installer staging continuity (merged, unreleased, #108):** the POSIX pre-publication check now retains the full verified descriptor identity, including ctime, to reject an intervening same-inode rewrite with restored mtime. Windows retains its existing path/descriptor timestamp policy. An actual local filesystem probe reproduced the old predicate accepting changed bytes and the new predicate rejecting them. The full download-path regression and hosted CI passed; merged at `f4d62373`, with all 12 merged-main jobs in 48984253512 successful. This is not atomic protection against every concurrent namespace or file mutation; OS handoff still requires separate evidence and consent.
 
@@ -904,4 +906,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-12 12:06
+Last updated: 2026-12-12 14:06

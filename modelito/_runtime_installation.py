@@ -416,15 +416,17 @@ _RELEASE_DOWNLOAD_HOSTS = frozenset({
 })
 
 
-def _owned_download_temp(temporary: Path, identity: tuple[int, int]) -> None:
-    """Best-effort cleanup only of the exact temporary file we created."""
+def _owned_download_temp(temporary: Path, identity: tuple[int, int]) -> bool:
+    """Remove a known staging file; report whether removal succeeded."""
     try:
         current = temporary.lstat()
         if (current.st_dev, current.st_ino) == identity and _ordinary_file(current):
             temporary.unlink()
+            return True
     except OSError:
         # Changed/unknown staging objects are preserved, never guessed at.
         pass
+    return False
 
 
 def download_installation_distribution(
@@ -571,8 +573,13 @@ def download_installation_distribution(
         # overlap cancellation. Do not start publication after either is observed.
         _remaining(deadline, token)
         os.link(temporary, target, follow_symlinks=False)
-        temporary.unlink()
+        # The staging name may have changed after the link was created.
+        # Check ownership again before removal, and never retry uncertain
+        # post-publication cleanup through the finally block.
+        staging_name = temporary
         temporary = None
+        if not _owned_download_temp(staging_name, identity):
+            raise _distribution_error("distribution_changed")
         published = target.lstat()
         if (
             not _ordinary_file(published)
