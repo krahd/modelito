@@ -8,6 +8,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 from io import BytesIO
+import os
+from pathlib import Path
+import time
 from urllib.request import Request
 
 import pytest
@@ -241,6 +244,39 @@ def test_download_rejects_same_inode_staging_mutation(runtime, peer, tmp_path, m
         download(runtime, tmp_path, max_bytes=len(payload), on_progress=tamper)
     assert error.value.code in {"distribution_changed", "distribution_digest"}
     assert changed == [1024 * 1024]
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX ctime identity")
+def test_download_rejects_post_readback_rewrite_with_restored_mtime(
+    runtime, peer, tmp_path, monkeypatch,
+):
+    # Change the exact staged inode at the first path stat after verified
+    # descriptor readback and close. Preserve size and mtime deliberately.
+    original_lstat = Path.lstat
+    changed = []
+
+    def lstat(path):
+        before = original_lstat(path)
+        if (
+            path.parent == tmp_path and path.name.startswith(".modelito-")
+            and path.suffix == ".partial" and not changed
+        ):
+            time.sleep(0.02)
+            path.write_bytes(b"x" * before.st_size)
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            after = original_lstat(path)
+            assert installation._file_identity(before)[:4] == installation._file_identity(after)[:4]
+            assert before.st_ctime_ns != after.st_ctime_ns
+            changed.append(path)
+            return after
+        return before
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    with pytest.raises(RuntimeOperationError) as failure:
+        download(runtime, tmp_path)
+    assert failure.value.code == "distribution_changed"
+    assert len(changed) == 1
     assert not list(tmp_path.iterdir())
 
 
