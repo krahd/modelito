@@ -558,7 +558,10 @@ def download_installation_distribution(
             directory.resolve(strict=True) != directory
             or not _ordinary_file(staged)
             or (staged.st_dev, staged.st_ino, staged.st_size) != (*identity, size)
-            or (os.name != "nt" and staged.st_mtime_ns != written.st_mtime_ns)
+            # POSIX ctime detects in-place changes even if mtime was restored
+            # after descriptor verification. Windows path/descriptor times
+            # can differ for an unchanged file; retain its existing policy.
+            or (os.name != "nt" and _file_identity(staged) != _file_identity(written))
         ):
             raise _distribution_error("distribution_changed")
         # os.link refuses an existing target, including an unrelated file
