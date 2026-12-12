@@ -23,12 +23,14 @@ from modelito.runtime import (
 
 PAYLOAD = b"synthetic vendor distribution; not executable" * 3
 VERSION = "0.40.18"
-NAME = "ollama-linux-amd64.tar.zst"
+NAME = "OllamaSetup.exe" if os.name == "nt" else "ollama-linux-amd64.tar.zst"
 
 
 @pytest.fixture
 def runtime(monkeypatch):
-    monkeypatch.setattr(installation, "_platform", lambda: "linux")
+    # Use the Windows distribution fixture on native Windows filesystems;
+    # all transfers remain synthetic and no installer is ever executed.
+    monkeypatch.setattr(installation, "_platform", lambda: "win32" if os.name == "nt" else "linux")
     monkeypatch.setattr(installation.platform, "machine", lambda: "x86_64")
     return RuntimeManager(endpoint="http://127.0.0.1:11434", application_id="test-download")
 
@@ -390,7 +392,7 @@ def test_reject_different_plan_and_filename_before_network(runtime, peer, tmp_pa
     for changed_plan, target in (
         (replace(plan, endpoint="http://example.invalid:11434"), tmp_path / NAME),
         (plan, tmp_path / "install.sh"),
-        (plan, tmp_path / "OllamaSetup.exe"),
+        (plan, tmp_path / ("Ollama.dmg" if os.name == "nt" else "OllamaSetup.exe")),
         (plan, tmp_path / "nested" / NAME),
     ):
         with pytest.raises((RuntimeOperationError, ValueError)):
