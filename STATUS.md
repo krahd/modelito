@@ -1,6 +1,6 @@
 # modelito – Project Status
 
-Last updated: 2026-12-12 14:06
+Last updated: 2026-12-12 15:07
 
 ## Project purpose
 
@@ -12,7 +12,9 @@ test fallbacks.
 
 ## Current state
 
-**Installer staging cleanup (candidate):** after exclusive hard-link publication, the temporary pathname is checked against the created file's identity again before removal. Unknown or missing objects and failed removal produce a distribution-change error without retrying uncertain cleanup or deleting the published target. Isolated actual-filesystem probes reproduced the previous unconditional unlink removing unrelated data, and exercised normal removal, replaced/missing names, symlink, directory and permission failure against the revised helper. Four full-download regression cases are added; exact-head CI and independent review remain required. The check is not atomic compare-and-unlink and does not eliminate all concurrent namespace races. No installer execution or release change.
+**Windows installer-download regression coverage (candidate):** the existing bounded Windows CI job now selects the offline installer-download suite. The synthetic metadata and transfer fixtures select the official Windows asset name on Windows, and the same tests exercise the actual runner filesystem; no real download, interactive installer, signing or release acceptance is implied. Exact-head CI remains required.
+
+**Installer staging cleanup (merged, unreleased, #110):** after exclusive hard-link publication, the temporary pathname is checked against the created file's identity again before removal. Unknown or missing objects and failed removal produce a distribution-change error without retrying uncertain cleanup or deleting the published target. Isolated actual-filesystem probes reproduced the previous unconditional unlink removing unrelated data, and exercised normal removal, replaced/missing names, symlink, directory and permission failure against the revised helper. Four full-download regression cases passed on Linux; all 12 applicable candidate checks passed and all four changed blobs match merged main `7a460d8b`. Separate resumption review included eight isolated filesystem/failure probes. The previous Windows suite did not select the download test file; merged-main CI is pending. The check is not atomic compare-and-unlink and does not eliminate all concurrent namespace races. No installer execution or release change.
 
 **Installer publication boundary (merged, unreleased, #109):** cancellation and the total deadline are rechecked immediately before the exclusive hard-link operation, after final staged-file and directory inspection. Three deterministic offline regression scenarios cover cancellation, timeout and their precedence during inspection. Merged at `d4272f0f`; all 12 merged-main jobs in 48989985441 passed. This is not atomic cancellation once publication starts.
 
@@ -906,4 +908,4 @@ activation and workshop synchronisation are tracked downstream.
 - CI intentionally excludes integration tests by path/flags to keep default
   hosted CI fast and safe.
 
-Last updated: 2026-12-12 14:06
+Last updated: 2026-12-12 15:07
