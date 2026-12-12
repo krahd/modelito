@@ -135,7 +135,9 @@ Data is written to a unique private partial file in the target directory.
 A complete transfer must match the published byte count and SHA-256. The
 flushed staging file is independently read back through its held descriptor,
 under the same deadline, and must match the digest and unchanged descriptor
-identity before exclusive hard-link publication. The operation also checks
+identity before exclusive hard-link publication. Cancellation and deadline
+are checked again immediately before starting publication; once the filesystem
+operation begins, subsequent cancellation cannot promise to undo it. The operation also checks
 the published size, identity and observed modification time. These checks
 detect ordinary staging corruption, not arbitrary concurrent modification by
 another process running as the same user; validation before a later use remains
